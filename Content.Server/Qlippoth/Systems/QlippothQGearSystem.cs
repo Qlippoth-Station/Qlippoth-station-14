@@ -11,7 +11,7 @@ using Robust.Shared.Timing;
 
 namespace Content.Server.Qlippoth.Systems;
 
-public sealed class QlippothQGearSystem : EntitySystem
+public sealed partial class QlippothQGearSystem : EntitySystem
 {
     private const float GateScanRange = 20f;
     private static readonly TimeSpan AnchorDuration = TimeSpan.FromSeconds(30);

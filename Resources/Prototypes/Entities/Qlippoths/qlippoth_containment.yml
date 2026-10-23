@@ -317,6 +317,16 @@
     radius: 8
     energy: 4
     color: "#DC143C"
+  - type: LightBehaviour
+    behaviours:
+    - !type:PulseBehaviour
+      interpolate: Cubic
+      maxDuration: 0.8
+      startValue: 0.35
+      endValue: 1.0
+      isLooped: true
+      property: Energy
+      enabled: true
   - type: AmbientSound
     range: 12
     volume: 0

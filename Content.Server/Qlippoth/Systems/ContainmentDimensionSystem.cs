@@ -13,6 +13,7 @@ using Content.Shared.Damage;
 using Content.Shared.Damage.Components;
 using Content.Shared.Damage.Systems;
 using Content.Server.Chat.Systems;
+using Content.Server.Qlippoth.Components;
 using Content.Server.Popups;
 using Content.Shared.Interaction;
 using Robust.Shared.Placement;
@@ -43,11 +44,13 @@ public sealed partial class ContainmentDimensionSystem : EntitySystem
     [Dependency] private IGameTiming _timing = default!;
 
     public MapId ContainmentMapId { get; private set; } = MapId.Nullspace;
+    public bool IsLockdownActive => _lockdownActive;
     private bool _layoutBuilt;
     private EntityUid _containmentGrid = EntityUid.Invalid;
     private int _nextChamberIndex;
     private readonly Dictionary<EntityUid, EntityUid> _breachAlarms = new();
     private readonly Dictionary<EntityUid, int> _breachSequences = new();
+    private bool _lockdownActive;
     private static readonly (ContainmentDepartment Department, Vector2 Position)[] DepartmentPortals =
     {
         (ContainmentDepartment.Cargo, new Vector2(-15.5f, 7.5f)),
@@ -64,9 +67,10 @@ public sealed partial class ContainmentDimensionSystem : EntitySystem
     {
         base.Initialize();
         SubscribeLocalEvent<PlacementEntityEvent>(OnChamberPlacement);
+        SubscribeLocalEvent<QlippothChamberConstructionKitComponent, AfterInteractEvent>(OnKitAfterInteract);
         SubscribeLocalEvent<ContainmentChamberComponent, EntityTerminatingEvent>(OnChamberTerminating);
 #pragma warning disable CS0618 // DamageChangedEvent is obsolete upstream; see QlippothDamagedEventArgs (QlippothInitiation.cs) for why we still use it.
-           SubscribeLocalEvent<ContainmentChamberComponent, DamageChangedEvent>(OnChamberDamaged);
+        SubscribeLocalEvent<ContainmentChamberComponent, DamageChangedEvent>(OnChamberDamaged);
 #pragma warning restore CS0618
     }
 
@@ -133,6 +137,7 @@ public sealed partial class ContainmentDimensionSystem : EntitySystem
             _chat.DispatchGlobalAnnouncement(
                 Loc.GetString("containment-chamber-repaired", ("chamber", chamber.ChamberId)),
                 "CentCom Containment", playSound: true, colorOverride: Color.FromHex("#32CD32"));
+            UpdateLockdownState();
             return;
         }
 
@@ -151,9 +156,13 @@ public sealed partial class ContainmentDimensionSystem : EntitySystem
                 QlippothResearchEvidenceType.ChamberBreached, breachSequence, _timing.CurTime);
             _initiation.Dispatch<OnContainmentBreachedInitiation>(contained, new QlippothTargetEventArgs(uid));
         }
+        var ruleQuery = EntityQueryEnumerator<QlippothGameRuleComponent>();
+        if (ruleQuery.MoveNext(out _, out var rule))
+            rule.TotalContainmentBreaches++;
         _chat.DispatchGlobalAnnouncement(
             Loc.GetString("containment-chamber-breach", ("chamber", chamber.ChamberId)),
             "CentCom Emergency Alert", playSound: true, colorOverride: Color.FromHex("#DC143C"));
+        UpdateLockdownState();
     }
 #pragma warning restore CS0618
 
@@ -165,6 +174,7 @@ public sealed partial class ContainmentDimensionSystem : EntitySystem
         if (_breachAlarms.Remove(uid, out var alarm) && Exists(alarm))
             QueueDel(alarm);
         _breachSequences.Remove(uid);
+        UpdateLockdownState();
 
         if (!chamber.IsOccupied || chamber.ContainedQlippoth is not { } qlippoth ||
             !Exists(qlippoth) || !TryComp<TransformComponent>(uid, out var chamberTransform) ||
@@ -174,6 +184,39 @@ public sealed partial class ContainmentDimensionSystem : EntitySystem
 
         _transform.SetCoordinates(qlippoth, chamberTransform.Coordinates.Offset(new Vector2(0f, -3f)));
         _initiation.Dispatch<OnEscapedContainmentInitiation>(qlippoth, new QlippothTargetEventArgs(uid));
+    }
+
+    private void UpdateLockdownState()
+    {
+        var breached = 0;
+        var query = EntityQueryEnumerator<ContainmentChamberComponent>();
+        while (query.MoveNext(out _, out var chamber))
+        {
+            if (chamber.IsBreached)
+                breached++;
+        }
+
+        var lockdown = breached >= 2;
+        if (lockdown == _lockdownActive)
+            return;
+
+        _lockdownActive = lockdown;
+        var ruleQuery = EntityQueryEnumerator<QlippothGameRuleComponent>();
+        if (ruleQuery.MoveNext(out _, out var rule))
+        {
+            if (lockdown)
+                rule.LockdownStartedAt = _timing.CurTime;
+            else if (rule.LockdownStartedAt > TimeSpan.Zero)
+            {
+                rule.TotalLockdownDuration += _timing.CurTime - rule.LockdownStartedAt;
+                rule.LockdownStartedAt = TimeSpan.Zero;
+            }
+        }
+        _chat.DispatchGlobalAnnouncement(
+            Loc.GetString(lockdown ? "containment-lockdown-enabled" : "containment-lockdown-disabled"),
+            "Containment Control",
+            playSound: true,
+            colorOverride: lockdown ? Color.FromHex("#DC143C") : Color.FromHex("#32CD32"));
     }
 
     public EntityUid CreateEngineeringBlueprint(EntityUid console)
@@ -219,6 +262,71 @@ public sealed partial class ContainmentDimensionSystem : EntitySystem
             return;
 
         QueueDel(held.Value);
+    }
+
+    private void OnKitAfterInteract(
+        EntityUid uid,
+        QlippothChamberConstructionKitComponent component,
+        AfterInteractEvent args)
+    {
+        if (args.Handled || !args.CanReach)
+            return;
+
+        var player = args.User;
+        var mapCoordinates = _transform.ToMapCoordinates(args.ClickLocation);
+        if (!IsContainmentDimension(mapCoordinates.MapId))
+        {
+            _popup.PopupEntity(Loc.GetString("containment-chamber-invalid-build-zone"), player, player);
+            return;
+        }
+
+        var gridUid = _transform.GetGrid(args.ClickLocation);
+        if (gridUid != _containmentGrid)
+        {
+            _popup.PopupEntity(Loc.GetString("containment-chamber-invalid-build-zone"), player, player);
+            return;
+        }
+
+        var pos = args.ClickLocation.Position;
+        var snappedPos = new Vector2(MathF.Floor(pos.X) + 0.5f, MathF.Floor(pos.Y) + 0.5f);
+
+        Vector2 targetPos = snappedPos;
+        if (!IsEngineeringBuildablePosition(targetPos) || !CanPlaceChamber(targetPos))
+        {
+            var candidates = new[]
+            {
+                new Vector2(-12.5f, -7.5f),
+                new Vector2(-4.5f, -7.5f),
+                new Vector2(3.5f, -7.5f)
+            };
+
+            var found = false;
+            foreach (var candidate in candidates)
+            {
+                if (Vector2.Distance(pos, candidate) <= 3.5f && CanPlaceChamber(candidate))
+                {
+                    targetPos = candidate;
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                _popup.PopupEntity(Loc.GetString("containment-chamber-invalid-build-zone"), player, player);
+                return;
+            }
+        }
+
+        if (!TryBuildEngineeringChamberAt(targetPos, out _, out _))
+        {
+            _popup.PopupEntity(Loc.GetString("containment-blueprint-failed"), player, player);
+            return;
+        }
+
+        _popup.PopupEntity(Loc.GetString("containment-blueprint-built"), player, player);
+        QueueDel(uid);
+        args.Handled = true;
     }
 
     public void EnsureContainmentDimensionCreated()

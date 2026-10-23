@@ -4,7 +4,6 @@ using Content.Server.Atmos.EntitySystems;
 using Content.Server.Chat.Systems;
 using Content.Server.Popups;
 using Content.Shared.Atmos;
-using Content.Shared.CCVar;
 using Content.Shared.Gravity;
 using Content.Shared.DoAfter;
 using Content.Shared.Eye;
@@ -15,10 +14,10 @@ using Content.Shared.Movement.Pulling.Components;
 using Content.Shared.Maps;
 using Content.Shared.Qlippoth;
 using Content.Shared.Qlippoth.Components;
+using Content.Server.Qlippoth.Components;
 using Robust.Server.GameObjects;
 using Robust.Shared.Audio;
 using Robust.Shared.Audio.Systems;
-using Robust.Shared.Configuration;
 using Robust.Shared.Map;
 using Robust.Shared.Map.Components;
 using Robust.Shared.Physics.Components;
@@ -51,7 +50,6 @@ public sealed partial class QGateSystem : EntitySystem
     [Dependency] private SharedMapSystem _maps = default!;
     [Dependency] private ITileDefinitionManager _tileDefinitions = default!;
     [Dependency] private VisibilitySystem _visibility = default!;
-    [Dependency] private IConfigurationManager _cfg = default!;
     [Dependency] private SharedDoAfterSystem _doAfter = default!;
     [Dependency] private PopupSystem _popup = default!;
     [Dependency] private SharedAudioSystem _audio = default!;
@@ -63,7 +61,6 @@ public sealed partial class QGateSystem : EntitySystem
     private readonly Dictionary<EntityUid, RiftDungeon> _dungeonsByGate = new();
     private readonly Dictionary<EntityUid, EntityUid> _returnPortalsByGate = new();
     private readonly Dictionary<EntityUid, List<EntityUid>> _breachEffectsByGate = new();
-    private TimeSpan _nextAutomaticSpawn;
 
     /// <summary>A live rift dimension. Qlippoth is null if no prototype fit the gate phase.</summary>
     public readonly record struct RiftDungeon(MapId MapId, MapCoordinates Entry, EntityUid? Qlippoth);
@@ -79,7 +76,6 @@ public sealed partial class QGateSystem : EntitySystem
         SubscribeLocalEvent<QlippothBreachSealDeviceComponent, SealQlippothGateDoAfterEvent>(OnBreachSealCompleted);
         SubscribeLocalEvent<QGateDungeonObjectiveComponent, InteractHandEvent>(OnObjectiveInteractHand);
         SubscribeLocalEvent<QGateDungeonObjectiveComponent, ActivateInWorldEvent>(OnObjectiveActivateInWorld);
-        _nextAutomaticSpawn = _timing.CurTime + TimeSpan.FromSeconds(_cfg.GetCVar(CCVars.QlippothGateSpawnInterval));
     }
 
     private void OnMapInit(EntityUid uid, QGateComponent component, MapInitEvent args)
@@ -101,12 +97,6 @@ public sealed partial class QGateSystem : EntitySystem
     public override void Update(float frameTime)
     {
         base.Update(frameTime);
-
-        if (_timing.CurTime >= _nextAutomaticSpawn)
-        {
-            TrySpawnAutomaticGate();
-            _nextAutomaticSpawn = _timing.CurTime + TimeSpan.FromSeconds(_cfg.GetCVar(CCVars.QlippothGateSpawnInterval));
-        }
 
         var query = EntityQueryEnumerator<QGateComponent, TransformComponent>();
         var curTime = _timing.CurTime;
@@ -167,11 +157,12 @@ public sealed partial class QGateSystem : EntitySystem
                 CloseRift(uid, qgate);
         }
 
+        UpdateObjectiveTimeouts(curTime);
         UpdateRadarConsoles(curTime);
     }
 
     #region gate spawning
-    private void TrySpawnAutomaticGate()
+    public bool TrySpawnGate(QGatePhase phase)
     {
         var activeGates = 0;
         var gateQuery = EntityQueryEnumerator<QGateComponent>();
@@ -181,8 +172,8 @@ public sealed partial class QGateSystem : EntitySystem
                 activeGates++;
         }
 
-        if (activeGates >= Math.Max(1, _cfg.GetCVar(CCVars.QlippothMaxActiveGates)))
-            return;
+        if (activeGates >= 1)
+            return false;
 
         // Collect player positions on all grids to prevent spawning directly on players' feet
         var playerPositionsByGrid = new Dictionary<EntityUid, List<Vector2>>();
@@ -210,7 +201,7 @@ public sealed partial class QGateSystem : EntitySystem
         }
 
         if (candidateGrids.Count == 0)
-            return;
+            return false;
 
         // Prefer grids that have active players / activity, but fall back to any available grid
         var populatedGrids = candidateGrids.Where(g => playerPositionsByGrid.ContainsKey(g.Owner)).ToList();
@@ -232,9 +223,8 @@ public sealed partial class QGateSystem : EntitySystem
         }
 
         if (spawnCoords == null)
-            return;
+            return false;
 
-        var phase = RollAutomaticPhase();
         var gate = Spawn(GetGatePrototype(phase), spawnCoords.Value);
         _transform.SetLocalRotation(gate, Angle.Zero);
 
@@ -244,6 +234,8 @@ public sealed partial class QGateSystem : EntitySystem
             qgate.LocationName = isStation ? "Station Sector" : "Deep Space Grid";
             Dirty(gate, qgate);
         }
+
+        return true;
     }
 
     private EntityCoordinates? FindOpenTileOnGrid(EntityUid gridUid, MapGridComponent grid, List<Vector2>? playerPositions)
@@ -310,31 +302,6 @@ public sealed partial class QGateSystem : EntitySystem
         }
 
         return null;
-    }
-
-    private QGatePhase RollAutomaticPhase()
-    {
-        var weights = new[]
-        {
-            Math.Max(0, _cfg.GetCVar(CCVars.QlippothPhase1Weight)),
-            Math.Max(0, _cfg.GetCVar(CCVars.QlippothPhase2Weight)),
-            Math.Max(0, _cfg.GetCVar(CCVars.QlippothPhase3Weight)),
-            Math.Max(0, _cfg.GetCVar(CCVars.QlippothPhase4Weight)),
-            Math.Max(0, _cfg.GetCVar(CCVars.QlippothPhase5Weight))
-        };
-        var total = weights.Sum();
-        if (total <= 0)
-            return QGatePhase.Phase1Rift;
-
-        var roll = _random.Next(1, total + 1);
-        for (var index = 0; index < weights.Length; index++)
-        {
-            roll -= weights[index];
-            if (roll <= 0)
-                return (QGatePhase) (index + 1);
-        }
-
-        return QGatePhase.Phase1Rift;
     }
 
     private void HideGate(EntityUid uid)
@@ -648,6 +615,12 @@ public sealed partial class QGateSystem : EntitySystem
 
     private void ExecuteObjectiveActions(EntityUid uid, QGateDungeonObjectiveComponent objective, EntityUid user)
     {
+        if (objective.TimeLimit > TimeSpan.Zero && objective.StartedAt == TimeSpan.Zero)
+        {
+            objective.StartedAt = _timing.CurTime;
+            Dirty(uid, objective);
+        }
+
         EntityUid? riftQlippoth = null;
         if (_dungeonsByGate.TryGetValue(objective.Gate, out var dungeon) && dungeon.Qlippoth is { } q && Exists(q))
         {
@@ -690,7 +663,18 @@ public sealed partial class QGateSystem : EntitySystem
         if (!TryComp<QGateDungeonObjectiveComponent>(uid, out var objective) || objective.Completed)
             return;
 
+        objective.InteractionsCompleted++;
+        if (objective.InteractionsCompleted < Math.Max(1, objective.RequiredInteractions))
+        {
+            Dirty(uid, objective);
+            _popup.PopupEntity(Loc.GetString("qgate-objective-progress",
+                ("current", objective.InteractionsCompleted),
+                ("required", Math.Max(1, objective.RequiredInteractions))), uid, user);
+            return;
+        }
+
         objective.Completed = true;
+        objective.StartedAt = TimeSpan.Zero;
         Dirty(uid, objective);
 
         if (_dungeonsByGate.TryGetValue(objective.Gate, out var dungeon) && dungeon.Qlippoth is { } qlippoth && Exists(qlippoth))
@@ -702,6 +686,27 @@ public sealed partial class QGateSystem : EntitySystem
         }
 
         ReportObjectiveCompleted(objective.Gate);
+    }
+
+    private void UpdateObjectiveTimeouts(TimeSpan curTime)
+    {
+        var objectives = EntityQueryEnumerator<QGateDungeonObjectiveComponent>();
+        while (objectives.MoveNext(out var objectiveUid, out var objective))
+        {
+            if (objective.Completed || objective.TimeLimit <= TimeSpan.Zero ||
+                objective.StartedAt == TimeSpan.Zero || curTime < objective.StartedAt + objective.TimeLimit ||
+                !TryComp<QGateComponent>(objective.Gate, out var gate) || gate.IsBreached || gate.IsCleared)
+                continue;
+
+            objective.InteractionsCompleted = 0;
+            objective.StartedAt = TimeSpan.Zero;
+            Dirty(objectiveUid, objective);
+            _chatSystem.DispatchGlobalAnnouncement(
+                Loc.GetString("qgate-objective-timeout", ("location", gate.LocationName)),
+                "CentCom Dimensional Monitoring",
+                playSound: true,
+                colorOverride: Color.FromHex("#DAA520"));
+        }
     }
 
     public void ReportObjectiveCompleted(EntityUid gateUid)
@@ -801,6 +806,7 @@ public sealed partial class QGateSystem : EntitySystem
             return;
 
         qgate.IsBreached = true;
+        ResetInterruptedObjectives(uid);
         if (_dungeonsByGate.Remove(uid, out var dungeon))
         {
             EvacuateDungeon(dungeon.MapId, dungeon.Entry, _transform.GetMapCoordinates(uid), dungeon.Qlippoth);
@@ -823,6 +829,20 @@ public sealed partial class QGateSystem : EntitySystem
         Dirty(uid, qgate);
         var breachMsg = Loc.GetString("qgate-announcement-breach", ("location", qgate.LocationName));
         _chatSystem.DispatchGlobalAnnouncement(breachMsg, "CentCom Emergency Alert", playSound: true, colorOverride: Color.FromHex("#DC143C"));
+    }
+
+    private void ResetInterruptedObjectives(EntityUid gateUid)
+    {
+        var objectives = EntityQueryEnumerator<QGateDungeonObjectiveComponent>();
+        while (objectives.MoveNext(out var objectiveUid, out var objective))
+        {
+            if (objective.Gate != gateUid || objective.Completed || objective.InteractionsCompleted <= 0)
+                continue;
+
+            objective.InteractionsCompleted = 0;
+            Dirty(objectiveUid, objective);
+
+        }
     }
 
     /// <summary>All objectives done: open the way back, then CloseRift() sells the Qlippoth to the market.</summary>
@@ -863,7 +883,7 @@ public sealed partial class QGateSystem : EntitySystem
 
         qgate.PortalClosing = false;
         if (qgate.QlippothPrototype is { } prototype)
-            _market.AddSecuredQlippothToMarket(prototype, qgate.Phase);
+            _market.AddSecuredQlippothToMarket(prototype, qgate.Phase, uid);
         QueueDel(uid);
     }
     #endregion

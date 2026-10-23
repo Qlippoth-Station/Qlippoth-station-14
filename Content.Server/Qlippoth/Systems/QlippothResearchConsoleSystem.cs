@@ -1,10 +1,12 @@
 using System.Linq;
 using Content.Server.Qlippoth;
+using Content.Server.Research.Systems;
 using Content.Server.Qlippoth.Components;
 using Content.Shared.Qlippoth;
 using Content.Shared.Qlippoth.Components;
 using Content.Shared.Damage.Systems;
 using Content.Shared.UserInterface;
+using Content.Shared.Research.Components;
 using Robust.Server.GameObjects;
 using Robust.Shared.Random;
 using Robust.Shared.Timing;
@@ -49,6 +51,7 @@ public sealed partial class QlippothResearchConsoleSystem : EntitySystem
     [Dependency] private IGameTiming _timing = default!;
     [Dependency] private DamageableSystem _damageable = default!;
     [Dependency] private ContainmentDimensionSystem _containment = default!;
+    [Dependency] private ResearchSystem _research = default!;
     private TimeSpan _nextUiRefresh;
 
     public override void Initialize()
@@ -553,14 +556,32 @@ public sealed partial class QlippothResearchConsoleSystem : EntitySystem
             profile.Nodes.Any(candidate => candidate.Id == required && candidate.Unlocked));
     }
 
-    private static void AddProgress(
+    private void AddProgress(
         QlippothResearchProfileComponent profile,
         QlippothResearchNodeProgress node,
         int amount)
     {
+        var wasUnlocked = node.Unlocked;
         node.Progress = Math.Min(node.RequiredProgress, node.Progress + amount);
         if (node.Progress >= node.RequiredProgress)
             node.Unlocked = true;
+
+        if (!wasUnlocked && node.Unlocked)
+        {
+            var ruleQuery = EntityQueryEnumerator<QlippothGameRuleComponent>();
+            if (ruleQuery.MoveNext(out _, out var rule))
+                rule.TotalResearchNodesUnlocked++;
+            RewardResearchPoints(500);
+        }
+    }
+
+    private void RewardResearchPoints(int amount)
+    {
+        var servers = EntityQueryEnumerator<ResearchServerComponent>();
+        if (!servers.MoveNext(out var serverUid, out _))
+            return;
+
+        _research.ModifyServerPoints(serverUid, amount);
     }
 
     private void OnUiOpened(EntityUid uid, QlippothResearchConsoleComponent console, BoundUIOpenedEvent args)

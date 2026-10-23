@@ -172,6 +172,13 @@ public sealed partial class ContainmentPortalSystem : EntitySystem
 
     private bool CanUsePortal(EntityUid portal, EntityUid user)
     {
+        if (TryComp<ContainmentPortalComponent>(portal, out var portalComponent) &&
+            !portalComponent.IsExitPortal && _containment.IsLockdownActive)
+        {
+            _popup.PopupEntity(Loc.GetString("containment-portal-lockdown"), portal, user);
+            return false;
+        }
+
         if (!TryComp<AccessReaderComponent>(portal, out var accessReader) ||
             _accessReader.IsAllowed(user, portal, accessReader))
             return true;

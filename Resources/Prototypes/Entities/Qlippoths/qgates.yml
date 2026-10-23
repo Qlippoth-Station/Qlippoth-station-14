@@ -35,6 +35,16 @@
     radius: 6
     energy: 3
     color: "#8B00FF"
+  - type: LightBehaviour
+    behaviours:
+    - !type:PulseBehaviour
+      interpolate: Cubic
+      maxDuration: 2.5
+      startValue: 0.75
+      endValue: 1.25
+      isLooped: true
+      property: Energy
+      enabled: true
   - type: Appearance
   - type: AmbientSound
     range: 8
@@ -65,6 +75,8 @@
   components:
   - type: QGateDungeonObjective
     objectiveType: StabilizeRift
+    requiredInteractions: 2
+    timeLimit: 90
     actions:
     - !type:QGateObjectiveAction
       actionName: Stabilize Rift
@@ -84,6 +96,8 @@
   components:
   - type: QGateDungeonObjective
     objectiveType: ExtractAnomalyData
+    requiredInteractions: 2
+    timeLimit: 90
     actions:
     - !type:QGateObjectiveAction
       actionName: Extract Anomaly Data

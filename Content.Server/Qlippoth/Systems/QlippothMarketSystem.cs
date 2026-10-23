@@ -6,6 +6,7 @@ using Content.Server.Cargo.Systems;
 using Content.Server.Station.Systems;
 using Content.Shared.Cargo.Components;
 using Content.Shared.Cargo.Prototypes;
+using Content.Server.Qlippoth.Components;
 using System.Linq;
 
 namespace Content.Server.Qlippoth.Systems;
@@ -25,6 +26,7 @@ public enum QlippothMarketPurchaseResult : byte
 /// </summary>
 public sealed partial class QlippothMarketSystem : EntitySystem
 {
+    private const int BaseContainmentReward = 500;
     private readonly List<EntProtoId> _availableMarketQlippoths = new();
     private readonly Dictionary<EntProtoId, QGatePhase> _marketPhases = new();
     [Dependency] private IPrototypeManager _prototypes = default!;
@@ -34,13 +36,24 @@ public sealed partial class QlippothMarketSystem : EntitySystem
     [Dependency] private QGateSystem _gates = default!;
     [Dependency] private ContainmentDimensionSystem _containment = default!;
 
-    public void AddSecuredQlippothToMarket(EntProtoId protoId, QGatePhase phase)
+    public void AddSecuredQlippothToMarket(EntProtoId protoId, QGatePhase phase, EntityUid? rewardSource = null)
     {
         if (_availableMarketQlippoths.Contains(protoId))
             return;
 
         _availableMarketQlippoths.Add(protoId);
         _marketPhases[protoId] = phase;
+        var ruleQuery = EntityQueryEnumerator<QlippothGameRuleComponent>();
+        if (ruleQuery.MoveNext(out _, out var rule))
+            rule.TotalSecuredQlippoths++;
+
+        if (rewardSource is not { } source || _stations.GetOwningStation(source) is not { } station ||
+            !TryComp<StationBankAccountComponent>(station, out var bank))
+            return;
+
+        var reward = BaseContainmentReward + (int) phase * 250;
+        _cargo.UpdateBankAccount((station, bank), reward,
+            new Dictionary<ProtoId<CargoAccountPrototype>, double> { { "Cargo", 1 } });
     }
 
     public IReadOnlyList<EntProtoId> GetAvailableQlippoths()

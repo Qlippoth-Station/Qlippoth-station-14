@@ -107,16 +107,16 @@ containment-capsule-target-unavailable = Capsule cannot dock: target chamber {$c
 ## Engineering Blueprint Console
 
 containment-blueprint-title = Containment Blueprint Console
-containment-blueprint-build = Construct Chamber
+containment-blueprint-build = Dispense Chamber Kit
 containment-blueprint-materials = Required Materials
 containment-blueprint-confirm = Confirm Construction
 containment-blueprint-built = Containment chamber constructed successfully in the Containment Dimension.
 containment-blueprint-active = Containment blueprint terminal online.
     Available blueprints:
     - Containment Chamber Construction Kit
-    The catalog is prepared for selectable blueprint placement on empty Containment Dimension tiles.
-containment-blueprint-created = Containment chamber blueprint created. Engineers can fabricate the construction kit at a lathe.
-containment-blueprint-failed = Unable to create a containment chamber blueprint.
+    Take the dispensed kit to the Engineering bay and use it on the floor to construct a chamber.
+containment-blueprint-created = Chamber construction kit dispensed. Take the kit to the Engineering bay and use it on the floor to build a chamber.
+containment-blueprint-failed = Unable to dispense a containment chamber kit.
 
 ## Tracker Console
 
@@ -130,3 +130,6 @@ containment-sector-science = Science Sector
 containment-sector-security = Security Sector
 containment-sector-engineering = Engineering Sector
 containment-sector-command = Command Sector
+containment-lockdown-enabled = CONTAINMENT LOCKDOWN: Multiple chamber breaches detected. Department portals are sealed until the breach count is reduced.
+containment-lockdown-disabled = CONTAINMENT LOCKDOWN LIFTED: Chamber breach count is below the emergency threshold. Department portals are operational.
+containment-portal-lockdown = Department portal access is suspended during containment lockdown.

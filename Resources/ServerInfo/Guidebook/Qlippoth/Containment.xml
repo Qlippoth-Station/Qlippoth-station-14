@@ -1,0 +1,16 @@
+<Document>
+# Containment Dimension
+
+The Containment Dimension is the station's secure holding area for Qlippoths. Build and maintain chambers before docking a transport capsule.
+
+Containment procedure:
+
+1. Prepare an available, fully built chamber.
+2. Deliver a Qlippoth transport capsule through the department portal.
+3. Complete the docking process and verify that the chamber is occupied.
+4. Monitor chamber damage and keep the boundary anchor active.
+
+A damaged chamber may breach. A breach creates an alarm and allows the entity to escape if the chamber is not repaired. Two or more simultaneous chamber breaches activate a containment lockdown: department entry portals are sealed, while the emergency exit remains available.
+
+Repair damaged chambers quickly. Lockdown ends automatically once the number of active breaches falls below the emergency threshold.
+</Document>
