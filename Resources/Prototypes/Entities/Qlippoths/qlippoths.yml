@@ -367,15 +367,20 @@
             key: howto
             text: "How do I test these? (cheat sheet)"
             priority: 101
+          # Colour key (chat markup, rendered inside the purple whisper):
+          #   orange #FFA040 = section heading, light blue #7FD7FF = verb number / result name,
+          #   OK / FAIL / STOP / CRASH in the same colours the trace line uses.
           results:
             - !type:WhisperToResult
-              message: "READ THE PURPLE LINE after every verb: green OK = worked, red FAIL = ran but nothing happened (the bracket says why: no target, missing component, chance missed), yellow STOP = StopResult ended the list, red CRASH = exception (always a bug, check the server log). Every verb starts with DebugTrace OK so you know the click arrived."
+              message: "[color=#FFA040]=== RESULT CHEAT SHEET (idol of many mouths) ===[/color]"
             - !type:WhisperToResult
-              message: "ORDER: [01]-[12] in any order. [15] Reproduce BEFORE [16] Offspring (it kills what [15] spawned). [14] Components and [17] Polymorph BEFORE [19] Undo. [04] sets you on fire: [19] Undo puts it out. Hit the idol with any weapon for the thorns demo of [13]."
+              message: "[color=#FFA040]READ THE PURPLE LINE[/color] after every verb: [color=#60FF60]OK[/color] = worked, [color=#FF6A6A]FAIL[/color] = ran but nothing happened (the bracket says why: no target, missing component, chance missed), [color=#FFD24D]STOP[/color] = StopResult ended the list, [color=#FF2020]CRASH[/color] = exception (always a bug, check the server log). Every verb starts with DebugTrace [color=#60FF60]OK[/color] so you know the click arrived."
             - !type:WhisperToResult
-              message: "NEEDS SETUP: [12] Doors wants an airlock within 6 tiles. [02] PoweredLight wants a wall light within 6 tiles. [17] needs you to stand still 10 s as a carp. [22] needs an unbreached gate on the map. [20]-[23] are marked [!]: they explode, call the shuttle, swap your mind. Test server only."
+              message: "[color=#FFA040]ORDER:[/color] [color=#7FD7FF][01]-[12][/color] in any order. [color=#7FD7FF][15] Reproduce[/color] BEFORE [color=#7FD7FF][16] Offspring[/color] (it kills what [15] spawned). [color=#7FD7FF][14] Components[/color] and [color=#7FD7FF][17] Polymorph[/color] BEFORE [color=#7FD7FF][19] Undo[/color]. [color=#7FD7FF][04][/color] sets you on fire: [color=#7FD7FF][19] Undo[/color] puts it out. Hit the idol with any weapon for the thorns demo of [color=#7FD7FF][13][/color]."
             - !type:WhisperToResult
-              message: "EXPECTED FAIL: [13] all four (they only edit a damage event that a verb does not carry). [16] with nothing spawned ('no target: Offspring'). [09] ConvertTiles when every 50% roll missed. [19] on anything that was not changed. Anything else FAIL = read the bracket, then report it."
+              message: "[color=#FFA040]NEEDS SETUP:[/color] [color=#7FD7FF][12] Doors[/color] wants an airlock within 6 tiles. [color=#7FD7FF][02] PoweredLight[/color] wants a wall light within 6 tiles. [color=#7FD7FF][17][/color] needs you to stand still 10 s as a carp. [color=#7FD7FF][22][/color] needs an unbreached gate on the map. [color=#7FD7FF][20]-[23][/color] are marked [!]: they explode, call the shuttle, swap your mind. Test server only."
+            - !type:WhisperToResult
+              message: "[color=#FFA040]EXPECTED FAIL:[/color] [color=#7FD7FF][13][/color] all four (they only edit a damage event that a verb does not carry). [color=#7FD7FF][16][/color] with nothing spawned ('no target: Offspring'). [color=#7FD7FF][09] ConvertTiles[/color] when every 50% roll missed. [color=#7FD7FF][19][/color] on anything that was not changed. Anything else [color=#FF6A6A]FAIL[/color] = read the bracket, then report it."
 
         # ---------------- [01] Text / chat ----------------
         - !type:QlippothAction
@@ -1536,21 +1541,25 @@
             key: howto
             text: "How do I trigger these? (cheat sheet)"
             priority: 100
+          # Colour key (chat markup, rendered inside the purple whisper):
+          #   orange #FFA040 = section heading, light blue #7FD7FF = the actionName you will see in the purple trace line.
           results:
             - !type:WhisperToResult
-              message: "IN HAND: pick up, drop, Z (use in hand), click another thing with it (usedOn), press the Seek button (action), get hit while holding it (holderDamaged), go crit while holding it (holderMobState), swing it at something (meleeHit)."
+              message: "[color=#FFA040]=== INITIATION CHEAT SHEET (idol of many ears) ===[/color]"
             - !type:WhisperToResult
-              message: "ON THE FLOOR: E (activate), empty-hand click (interactHand), click with an item (interactUsing), hit it (attacked, damaged, healthThreshold above 10, destroyed at 50), pull it (pull, whilePulled every 5 s, pullStopped), shift-click (examined), walk up to it / away (enterRange, leaveRange at 3 tiles), bring a friend (crowd, 2+ within 6 tiles)."
+              message: "[color=#FFA040]IN HAND:[/color] pick up, drop, Z ([color=#7FD7FF]use in hand[/color]), click another thing with it ([color=#7FD7FF]usedOn[/color]), press the Seek button ([color=#7FD7FF]action[/color]), get hit while holding it ([color=#7FD7FF]holderDamaged[/color]), go crit while holding it ([color=#7FD7FF]holderMobState[/color]), swing it at something ([color=#7FD7FF]meleeHit[/color])."
             - !type:WhisperToResult
-              message: "THROW / STORE: throw it (thrown, land, throwHit, collide), pocket it (equipped, unequipped), bag or crate it (insertedIntoContainer, whileInContainer every 10 s, removedFromContainer)."
+              message: "[color=#FFA040]ON THE FLOOR:[/color] E ([color=#7FD7FF]activate[/color]), empty-hand click ([color=#7FD7FF]interactHand[/color]), click with an item ([color=#7FD7FF]interactUsing[/color]), hit it ([color=#7FD7FF]attacked[/color], [color=#7FD7FF]damaged[/color], [color=#7FD7FF]healthThreshold[/color] above 10, [color=#7FD7FF]destroyed[/color] at 50), pull it ([color=#7FD7FF]pull[/color], [color=#7FD7FF]whilePulled[/color] every 5 s, [color=#7FD7FF]pullStopped[/color]), shift-click ([color=#7FD7FF]examined[/color]), walk up to it / away ([color=#7FD7FF]enterRange[/color], [color=#7FD7FF]leaveRange[/color] at 3 tiles), bring a friend ([color=#7FD7FF]crowd[/color], 2+ within 6 tiles)."
             - !type:WhisperToResult
-              message: "ENVIRONMENT: plasma on its tile (gas), below 250 K (temperature), below 50 kPa (pressure), no lit light nearby (lightLevel), say 'idol' near it (heard), anyone holding it (holderSanity)."
+              message: "[color=#FFA040]THROW / STORE:[/color] throw it ([color=#7FD7FF]thrown[/color], [color=#7FD7FF]land[/color], [color=#7FD7FF]throwHit[/color], [color=#7FD7FF]collide[/color]), pocket it ([color=#7FD7FF]equipped[/color], [color=#7FD7FF]unequipped[/color]), bag or crate it ([color=#7FD7FF]insertedIntoContainer[/color], [color=#7FD7FF]whileInContainer[/color] every 10 s, [color=#7FD7FF]removedFromContainer[/color])."
             - !type:WhisperToResult
-              message: "TIMERS: interval 60 s, proximity 30 s while someone is within 3 tiles, afterDelay once at 10 s, roundTime once at 60 s, whileState every 120 s."
+              message: "[color=#FFA040]ENVIRONMENT:[/color] plasma on its tile ([color=#7FD7FF]gas[/color]), below 250 K ([color=#7FD7FF]temperature[/color]), below 50 kPa ([color=#7FD7FF]pressure[/color]), no lit light nearby ([color=#7FD7FF]lightLevel[/color]), say 'idol' near it ([color=#7FD7FF]heard[/color]), anyone holding it ([color=#7FD7FF]holderSanity[/color])."
             - !type:WhisperToResult
-              message: "ROUND EVENTS: any game rule start / end, alert level change, shuttle call / recall, round end, gate spawned / cleared / breached, containment events, 'showcase-test' signal from ResultShowcaseIdol [18]. CONTROL THE IDOL (admin): spoke, emote, mindAdded, mindRemoved, selfAction."
+              message: "[color=#FFA040]TIMERS:[/color] [color=#7FD7FF]interval[/color] 60 s, [color=#7FD7FF]proximity[/color] 30 s while someone is within 3 tiles, [color=#7FD7FF]afterDelay[/color] once at 10 s, [color=#7FD7FF]roundTime[/color] once at 60 s, [color=#7FD7FF]whileState[/color] every 120 s."
             - !type:WhisperToResult
-              message: "NOT FIREABLE on this item by design: mobState, stepTrigger, anchorChanged, powerChanged, stateChanged, offspringDied, entityInserted, entityRemoved, chain, selfMeleeHit, corruptionApplied, corruptionPulse."
+              message: "[color=#FFA040]ROUND EVENTS:[/color] any game rule start / end, alert level change, shuttle call / recall, round end, gate spawned / cleared / breached, containment events, 'showcase-test' signal from ResultShowcaseIdol [18]. [color=#FFA040]CONTROL THE IDOL (admin):[/color] [color=#7FD7FF]spoke[/color], [color=#7FD7FF]emote[/color], [color=#7FD7FF]mindAdded[/color], [color=#7FD7FF]mindRemoved[/color], [color=#7FD7FF]selfAction[/color]."
+            - !type:WhisperToResult
+              message: "[color=#FFA040]NOT FIREABLE[/color] on this item by design: mobState, stepTrigger, anchorChanged, powerChanged, stateChanged, offspringDied, entityInserted, entityRemoved, chain, selfMeleeHit, corruptionApplied, corruptionPulse."
         - !type:QlippothAction
           actionName: verb                # right-click -> Qlippoth -> Test initiation
           initiation: !type:VerbInitiation

@@ -735,12 +735,18 @@ namespace Content.Server.Qlippoth
         #endregion
 
         #region chat
+        /// <summary>
+        /// Private purple whisper line to one player. <paramref name="message"/> may contain chat markup
+        /// ([color=#hex]..[/color] etc.): it is rendered as-is in chat, and stripped for the plain-text copy
+        /// that logs and replays see.
+        /// </summary>
         public bool SendPrivateMessage(EntityUid target, string message)
         {
             if (!TryComp<ActorComponent>(target, out var actor))
                 return false;
             var wrapped = Loc.GetString("qlippoth-whisper-wrap", ("message", message));
-            _chatManager.ChatMessageToOne(ChatChannel.Local, message, wrapped, EntityUid.Invalid, false, actor.PlayerSession.Channel, Color.MediumPurple);
+            var plain = FormattedMessage.RemoveMarkupPermissive(message);
+            _chatManager.ChatMessageToOne(ChatChannel.Local, plain, wrapped, EntityUid.Invalid, false, actor.PlayerSession.Channel, Color.MediumPurple);
             return true;
         }
         #endregion
