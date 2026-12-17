@@ -16,7 +16,11 @@ Every Qlippoth carries a `QlippothActions` component with a list of actions. One
     - !type:NegateDamageResult
 ```
 
-Results run in order. A result returns `false` when it could not do its job (no valid target, welded door, chance missed), which stops the remaining results of that action. Flow results use this as a gate.
+Results run in order. A result returns `false` when it could not do its job (no valid target, welded door, chance missed), which stops the remaining results of that action unless the action has `continueOnFailure: true`. Flow results use this as a gate. `StopResult` is the hard stop: it ends the list (and any `GroupResult` / `RepeatResult` / `ForEachTargetResult` block it sits in) even with `continueOnFailure`.
+
+Debugging: `traceResults: true` on the `QlippothActions` component sends the actor one chat line per fired action and logs the same line, e.g. `[test04Hazards] DebugTrace OK · Ignite OK (→ Urist; Urist now 3 stacks, on fire=True) · Electrocute OK (→ Urist) · InjectReagent FAIL (Urist has no bloodstream)`. The marks are plain words because the in-game chat fonts have no tick/cross glyphs; in chat they are coloured: green `OK` means the result did its job, red `FAIL` that it ran but had nothing to do or failed its check, yellow `STOP` marks a `StopResult`, and red `CRASH` means the result threw an exception (the action continues with the next result and the exception goes to the server log). The bracket after each mark is the detail the result or a helper attached with `TraceDetail(...)`: resolved targets, before→after numbers, or the reason for a FAIL. When you write a new result, call `resultSystem.TraceDetail` on every early return and once on success so a tester can tell "worked" from "did nothing" without reading the code.
+
+Coverage: `Content.IntegrationTests/Tests/Qlippoth/ShowcaseCoverageTest.cs` fails CI when a concrete `QlippothResult` is not used on `ResultShowcaseIdol` or a concrete `QlippothInitiation` is not used on `InitiationShowcaseIdol`. Add the new class to the matching idol in the same change, with an "Expect:" (results) or "trigger:" (initiations) note. A weekly routine also checks master and opens a PR for anything that slipped through.
 
 ## Shared building blocks
 
@@ -134,20 +138,20 @@ Where something goes or spawns. Modes: `Self`, `Target`, `Actor`, `RandomNearSel
 | Initiation | Fires when | Target |
 |---|---|---|
 | `VerbInitiation { key, text, alternative, priority, userFilter, showWhenState }` | a player picks the entry from the right-click menu | the player |
-| `OnExaminedInitiation { detailsRangeOnly, examinerFilter }` | a player examines it (pair with `ExamineTextResult`) | the examiner |
+| `OnExaminedInitiation { detailsRangeOnly, examinerFilter }` | a player examines it (shift-click) | the examiner |
 
 ---
 
 ## Results
 
 ### Effect (attack, heal, buff, debuff, manipulate)
-`DamageResult`, `HealResult`, `StunResult`, `KnockdownResult`, `StaminaDamageResult`, `ElectrocuteResult`, `FlashResult`, `StatusEffectResult` (any status effect prototype: blindness, drunk, sleep, stutter, slowdown...), `JitterResult`, `IgniteResult`, `ExtinguishResult`, `SpeedModifierResult` (timed), `DamageSanityResult`, `RestoreSanityResult`, `SetSanityDrainMultiplierResult`, `ApplyCorruptionResult`, `RemoveCorruptionResult`, `InjectReagentResult`, `SetMobStateResult`, `GibResult`, `DeleteResult`, `DropHeldItemsResult`, `ForceEmoteResult`, `ForceSayResult`, `RenameResult`, `ExamineTextResult`, `SetLightResult`, `PoweredLightResult` (off/on/toggle/break station lights), `EmpResult`, `ExplosionResult`, `PullResult`, `PopupResult`, `NegateDamageResult`, `ScaleIncomingDamageResult`, `BonusMeleeDamageResult`, `BonusAttackedDamageResult`, `OpenDoorResult`, `HoldDoorsInRangeResult`, `SetDoorBoltsResult`, `SetPinpointerActiveResult`, `PointAtNearestResult`.
+`DamageResult`, `HealResult`, `StunResult`, `KnockdownResult`, `StaminaDamageResult`, `ElectrocuteResult`, `FlashResult`, `StatusEffectResult` (any status effect prototype: blindness, drunk, sleep, stutter, slowdown...), `JitterResult`, `IgniteResult`, `ExtinguishResult`, `SpeedModifierResult` (timed), `DamageSanityResult`, `RestoreSanityResult`, `SetSanityDrainMultiplierResult`, `ApplyCorruptionResult`, `RemoveCorruptionResult`, `InjectReagentResult`, `SetMobStateResult`, `GibResult`, `DeleteResult`, `DropHeldItemsResult`, `ForceEmoteResult`, `ForceSayResult`, `RenameResult`, `SetLightResult`, `PoweredLightResult` (off/on/toggle/break station lights), `EmpResult`, `ExplosionResult`, `PullResult`, `PopupResult`, `NegateDamageResult`, `ScaleIncomingDamageResult`, `BonusMeleeDamageResult`, `BonusAttackedDamageResult`, `OpenDoorResult`, `HoldDoorsInRangeResult`, `SetDoorBoltsResult`, `SetPinpointerActiveResult`, `PointAtNearestResult`.
 
 ### Produce (things come out of it)
-`SpawnItemResult` (destination, scatter, anchor), `SpawnEffectResult`, `SpawnOnTilesInRangeResult`, `PlaySoundResult`, `ReleaseGasResult` (single gas or mixture), `SpeakResult` (say / whisper / emote), `WhisperToResult` (private chat line), `ShootProjectileResult`, `ThrowSpawnedResult`.
+`SpawnItemResult` (destination, scatter, anchor), `SpawnEffectResult`, `SpawnOnTilesInRangeResult`, `PlaySoundResult`, `ReleaseGasResult` (single gas or mixture), `SpeakResult` (say / whisper / emote), `WhisperToResult` (private chat line; may contain chat markup such as `[color=#FFA040]..[/color]`, stripped for the log copy), `ShootProjectileResult`, `ThrowSpawnedResult`.
 
 ### Reproduce (new mobs and Qlippoths)
-`SpawnMobResult`, `SpawnQlippothResult`, `SpawnCopyResult` (all with ghost role text, offspring tracking, `maxAlive`), `OfferGhostRoleResult`, `CullOffspringResult`.
+`SpawnMobResult`, `SpawnQlippothResult`, `SpawnCopyResult` (all with ghost role text, offspring tracking, `maxAlive`), `OfferGhostRoleResult`, `CullOffspringResult`. `maxAlive` counts every tracked offspring of the Qlippoth, whatever result spawned it.
 
 ### External movement
 `TeleportResult` (targeting + destination), `SwapPlacesResult`, `ThrowResult` (away / toward / random / fixed), `PushResult`, `SetAnchoredResult`, `FaceResult`.

@@ -22,6 +22,7 @@ using Content.Server.Station.Systems;
 using Content.Server.Weapons.Ranged.Systems;
 using Content.Shared.Atmos;
 using Content.Shared.Chat;
+using Content.Shared.Popups;
 using Content.Shared.Chemistry.Components;
 using Content.Shared.Chemistry.Components.SolutionManager;
 using Content.Shared.Damage.Systems;
@@ -52,6 +53,7 @@ using Robust.Shared.Map;
 using Robust.Shared.Map.Components;
 using Robust.Shared.Physics.Systems;
 using Robust.Shared.Player;
+using Robust.Shared.Utility;
 using Robust.Shared.Prototypes;
 using Robust.Shared.Random;                 // IRobustRandom
 using Robust.Shared.Timing;                 // IGameTiming
@@ -144,6 +146,55 @@ namespace Content.Server.Qlippoth
         /// </summary>
         public QlippothAction? CurrentAction;
 
+        /// <summary>
+        /// Set by StopResult. Ends the current action's result list (and any Group / Repeat / ForEach block inside it)
+        /// even when the action has continueOnFailure, which would otherwise ignore Stop's false return.
+        /// </summary>
+        public bool StopRequested;
+
+        // traceResults support: details the current result (or a helper it calls) wants on the trace line.
+        private bool _tracing;
+        private List<string> _traceDetails = new();
+
+        /// <summary>
+        /// Attach a short note to the trace line of the result that is running ("sanity 95→90", "no door within 6").
+        /// No-op unless the Qlippoth has traceResults, so results and helpers can call it freely.
+        /// </summary>
+        public void TraceDetail(string detail)
+        {
+            if (_tracing)
+                _traceDetails.Add(detail);
+        }
+
+        /// <summary>"Urist McHands" / "3: Urist, mouse, bread" / "5: a, b, c +2" for the trace line.</summary>
+        public string DescribeEntities(IReadOnlyList<EntityUid> entities)
+        {
+            if (entities.Count == 1)
+                return EntityName(entities[0]);
+            var shown = string.Join(", ", entities.Take(3).Select(EntityName));
+            return entities.Count > 3 ? $"{entities.Count}: {shown} +{entities.Count - 3}" : $"{entities.Count}: {shown}";
+        }
+
+        private static string DescribeTargeting(QlippothTargeting targeting)
+        {
+            var text = targeting.Mode.ToString();
+            if (targeting.Mode is QlippothTargetMode.InRange or QlippothTargetMode.RandomInRange or QlippothTargetMode.NearestInRange
+                or QlippothTargetMode.QlippothsInRange or QlippothTargetMode.AroundTarget)
+                text += $" {targeting.Range:0.#} tiles";
+            var filter = targeting.Filter;
+            if (filter.RequiredComponent != null)
+                text += $", needs {filter.RequiredComponent}";
+            if (filter.RequiredComponents.Count > 0)
+                text += $", needs {string.Join("+", filter.RequiredComponents)}";
+            if (filter.OnlyMobs)
+                text += ", mobs only";
+            if (filter.OnlyPlayers)
+                text += ", players only";
+            if (filter.OnlyAlive)
+                text += ", alive only";
+            return text;
+        }
+
         public override void Initialize()
         {
             base.Initialize();
@@ -173,24 +224,102 @@ namespace Content.Server.Qlippoth
         /// </summary>
         public void ExecuteResults(EntityUid uid, List<QlippothAction> actions, object? eventArgs = null)
         {
-            foreach (var action in actions)
+            var trace = TryComp<QlippothActionsComponent>(uid, out var actionsComp) && actionsComp.TraceResults;
+
+            // ChainResult re-enters this method from inside a result; keep the outer action's bookkeeping intact.
+            var outerAction = CurrentAction;
+            var outerStop = StopRequested;
+            var outerTracing = _tracing;
+            var outerDetails = _traceDetails;
+            _tracing = trace;
+
+            try
             {
-                CurrentAction = action;
-                try
+                foreach (var action in actions)
                 {
+                    CurrentAction = action;
+                    StopRequested = false;
+                    var traceParts = trace ? new List<string>() : null;   // plain text (log, popup)
+                    var traceMarkup = trace ? new List<string>() : null;  // same line with coloured marks (chat)
+
                     foreach (var result in action.Results)
                     {
                         if (!Exists(uid))
                             return;
-                        if (!result.Execute(uid, this, eventArgs) && !action.ContinueOnFailure)
+
+                        _traceDetails = new List<string>();
+                        bool ok;
+                        var threw = false;
+                        try
+                        {
+                            ok = result.Execute(uid, this, eventArgs);
+                        }
+                        catch (Exception e)
+                        {
+                            // One broken result must not take the whole action (or the event handler above it) down.
+                            Sawmill.Error($"[{EntityName(uid)} {uid}] {action.ActionName}: {ResultLabel(result)} threw {e}");
+                            _traceDetails.Add($"threw {e.GetType().Name}: {e.Message}");
+                            ok = false;
+                            threw = true;
+                        }
+
+                        if (traceParts != null && traceMarkup != null)
+                        {
+                            // Plain ASCII marks: the chat fonts have no tick / cross glyphs, they rendered as boxes.
+                            var (mark, colour) = StopRequested ? ("STOP", "#FFD24D")
+                                : threw ? ("CRASH", "#FF2020")
+                                : ok ? ("OK", "#60FF60")
+                                : ("FAIL", "#FF6A6A");
+                            var detail = _traceDetails.Count > 0 ? $" ({string.Join("; ", _traceDetails)})" : string.Empty;
+                            traceParts.Add($"{ResultLabel(result)} {mark}{detail}");
+                            traceMarkup.Add($"{FormattedMessage.EscapeText(ResultLabel(result))} [color={colour}]{mark}[/color]{FormattedMessage.EscapeText(detail)}");
+                        }
+
+                        if (StopRequested)
+                            break;
+                        if (!ok && !action.ContinueOnFailure)
                             break;
                     }
-                }
-                finally
-                {
-                    CurrentAction = null;
+
+                    if (traceParts != null && traceMarkup != null && Exists(uid))
+                        SendTrace(uid, eventArgs,
+                            $"[{action.ActionName}] {string.Join(" · ", traceParts)}",
+                            $"{FormattedMessage.EscapeText($"[{action.ActionName}]")} {string.Join(" · ", traceMarkup)}");
                 }
             }
+            finally
+            {
+                CurrentAction = outerAction;
+                StopRequested = outerStop;
+                _tracing = outerTracing;
+                _traceDetails = outerDetails;
+            }
+        }
+
+        /// <summary>"DamageResult" -> "Damage" for the trace line.</summary>
+        private static string ResultLabel(QlippothResult result)
+        {
+            var name = result.GetType().Name;
+            return name.EndsWith("Result") ? name[..^"Result".Length] : name;
+        }
+
+        /// <summary>
+        /// One traceResults line: to the actor's chat when the initiation knows one, otherwise a popup at the Qlippoth. Always logged.
+        /// </summary>
+        /// <param name="text">Plain line for the log and the popup fallback.</param>
+        /// <param name="markup">The same line, already escaped, with the OK / FAIL / STOP / CRASH marks coloured.</param>
+        private void SendTrace(EntityUid uid, object? eventArgs, string text, string markup)
+        {
+            Sawmill.Info($"[{EntityName(uid)} {uid}] trace {text}");
+
+            if (ResolveActor(uid, eventArgs) is { } actor && TryComp<ActorComponent>(actor, out var session))
+            {
+                var wrapped = $"[color=#C040FF]{markup}[/color]";
+                _chatManager.ChatMessageToOne(ChatChannel.Local, text, wrapped, EntityUid.Invalid, false, session.PlayerSession.Channel, Color.FromHex("#C040FF"));
+                return;
+            }
+
+            Popup.PopupEntity(text, uid, PopupType.Qlippoth);
         }
 
         #region target / actor / destination resolution
@@ -214,6 +343,14 @@ namespace Content.Server.Qlippoth
         public IEnumerable<EntityUid> ResolveTargets(EntityUid uid, object? eventArgs, QlippothTargeting? targeting)
         {
             targeting ??= new QlippothTargeting();
+            var targets = ResolveTargetsCore(uid, eventArgs, targeting).ToList();
+            if (_tracing)
+                TraceDetail(targets.Count == 0 ? $"no target: {DescribeTargeting(targeting)}" : $"→ {DescribeEntities(targets)}");
+            return targets;
+        }
+
+        private IEnumerable<EntityUid> ResolveTargetsCore(EntityUid uid, object? eventArgs, QlippothTargeting targeting)
+        {
             switch (targeting.Mode)
             {
                 case QlippothTargetMode.Target:
@@ -348,6 +485,7 @@ namespace Content.Server.Qlippoth
             if (!QlippothEntityManager.ComponentFactory.TryGetRegistration(componentName, out var registration))
             {
                 Sawmill.Warning($"{uid}: unknown component '{componentName}'.");
+                TraceDetail($"unknown component {componentName}");
                 return null;
             }
 
@@ -369,6 +507,7 @@ namespace Content.Server.Qlippoth
                 best = otherUid;
             }
 
+            TraceDetail(best != null ? $"nearest {componentName}: {EntityName(best.Value)} ({MathF.Sqrt(bestDistance):0.#} tiles)" : $"no {componentName} on this map");
             return best;
         }
 
@@ -395,6 +534,7 @@ namespace Content.Server.Qlippoth
             if (!TryComp<QlippothActionsComponent>(uid, out var actions))
                 return;
             actions.State[key] = value;
+            TraceDetail($"{key}={value}");
             _initiation.Dispatch<OnStateChangedInitiation>(uid, new QlippothStateEventArgs(key, value));
         }
 
@@ -405,27 +545,36 @@ namespace Content.Server.Qlippoth
 
         public bool ClearState(EntityUid uid, string key)
         {
-            return TryComp<QlippothActionsComponent>(uid, out var actions) && actions.State.Remove(key);
+            var removed = TryComp<QlippothActionsComponent>(uid, out var actions) && actions.State.Remove(key);
+            TraceDetail(removed ? $"{key} cleared" : $"{key} was not set");
+            return removed;
         }
 
         public bool CheckSituation(EntityUid uid, bool? held, bool? contained, bool? anchored, bool? inContainer, bool? hasPlayer, float? minDamage, float? maxDamage)
         {
             if (held != null && (_initiation.GetHolder(uid) != null) != held.Value)
-                return false;
+                return Fail($"held={_initiation.GetHolder(uid) != null}");
             if (contained != null && _initiation.IsContained(uid) != contained.Value)
-                return false;
+                return Fail($"contained={_initiation.IsContained(uid)}");
             if (anchored != null && Transform(uid).Anchored != anchored.Value)
-                return false;
+                return Fail($"anchored={Transform(uid).Anchored}");
             if (inContainer != null && (_initiation.GetContainerOwner(uid) != null) != inContainer.Value)
-                return false;
+                return Fail($"inContainer={_initiation.GetContainerOwner(uid) != null}");
             if (hasPlayer != null && HasPlayer(uid) != hasPlayer.Value)
-                return false;
+                return Fail($"hasPlayer={HasPlayer(uid)}");
             var damage = _initiation.TotalDamage(uid);
             if (minDamage != null && damage < minDamage.Value)
-                return false;
+                return Fail($"damage {damage:0.#} < {minDamage.Value:0.#}");
             if (maxDamage != null && damage > maxDamage.Value)
-                return false;
+                return Fail($"damage {damage:0.#} > {maxDamage.Value:0.#}");
+            TraceDetail("situation matches");
             return true;
+
+            bool Fail(string why)
+            {
+                TraceDetail(why);
+                return false;
+            }
         }
 
         public int ResetCooldowns(EntityUid uid, string? actionName)
@@ -440,6 +589,7 @@ namespace Content.Server.Qlippoth
                 action.NextReadyAt = TimeSpan.Zero;
                 count++;
             }
+            TraceDetail($"{count} cooldown(s) reset");
             return count;
         }
         #endregion
@@ -451,6 +601,7 @@ namespace Content.Server.Qlippoth
             if (!_prototypes.HasIndex<EntityPrototype>(prototype))
             {
                 Sawmill.Warning($"Unknown prototype '{prototype}'.");
+                TraceDetail($"unknown prototype {prototype}");
                 return null;
             }
             var spawned = Spawn(prototype, Scatter(coordinates, scatter));
@@ -462,16 +613,23 @@ namespace Content.Server.Qlippoth
             bool ghostRole, string roleName, string roleDescription, string roleRules, bool trackOffspring, int maxAlive, bool copyState = false)
         {
             if (ResolveDestination(uid, eventArgs, destination) is not { } coordinates)
+            {
+                TraceDetail("no destination");
                 return false;
+            }
 
             TryComp<QlippothActionsComponent>(uid, out var actions);
             actions?.Offspring.RemoveWhere(child => !Exists(child));
 
             var any = false;
+            var spawnedCount = 0;
             for (var i = 0; i < count; i++)
             {
                 if (maxAlive > 0 && actions != null && actions.Offspring.Count >= maxAlive)
+                {
+                    TraceDetail($"offspring cap {maxAlive} reached ({actions.Offspring.Count} alive, counts every tracked offspring)");
                     break;
+                }
 
                 var spawned = SpawnAt(prototype, coordinates, scatter);
                 if (spawned == null)
@@ -487,14 +645,21 @@ namespace Content.Server.Qlippoth
                         childActions.State[key] = value;
                 }
                 any = true;
+                spawnedCount++;
             }
+            if (spawnedCount > 0)
+                TraceDetail($"spawned {spawnedCount}× {prototype}");
             return any;
         }
 
         public bool MakeGhostRole(EntityUid entity, string roleName, string roleDescription, string roleRules)
         {
             if (!Exists(entity) || !HasComp<MindContainerComponent>(entity))
+            {
+                TraceDetail($"{(Exists(entity) ? EntityName(entity) : "target")} has no MindContainer");
                 return false;
+            }
+            TraceDetail($"ghost role offered on {EntityName(entity)}");
 
             var ghostRole = EnsureComp<GhostRoleComponent>(entity);
             ghostRole.RoleName = Loc.GetString(roleName);
@@ -580,12 +745,18 @@ namespace Content.Server.Qlippoth
         #endregion
 
         #region chat
+        /// <summary>
+        /// Private purple whisper line to one player. <paramref name="message"/> may contain chat markup
+        /// ([color=#hex]..[/color] etc.): it is rendered as-is in chat, and stripped for the plain-text copy
+        /// that logs and replays see.
+        /// </summary>
         public bool SendPrivateMessage(EntityUid target, string message)
         {
             if (!TryComp<ActorComponent>(target, out var actor))
                 return false;
             var wrapped = Loc.GetString("qlippoth-whisper-wrap", ("message", message));
-            _chatManager.ChatMessageToOne(ChatChannel.Local, message, wrapped, EntityUid.Invalid, false, actor.PlayerSession.Channel, Color.MediumPurple);
+            var plain = FormattedMessage.RemoveMarkupPermissive(message);
+            _chatManager.ChatMessageToOne(ChatChannel.Local, plain, wrapped, EntityUid.Invalid, false, actor.PlayerSession.Channel, Color.MediumPurple);
             return true;
         }
         #endregion
@@ -621,7 +792,10 @@ namespace Content.Server.Qlippoth
         {
             var xform = Transform(uid);
             if (xform.GridUid is not { } gridUid || !TryComp<MapGridComponent>(gridUid, out var grid))
+            {
+                TraceDetail("not on a grid");
                 return false;
+            }
             var indices = _map.TileIndicesFor(gridUid, grid, xform.Coordinates);
             Atmosphere.HotspotExpose(gridUid, indices, temperature, volume, uid);
             return true;
@@ -642,7 +816,10 @@ namespace Content.Server.Qlippoth
             if (name != null)
             {
                 if (!_solutions.TryGetSolution(target, name, out var named))
+                {
+                    TraceDetail($"{EntityName(target)} has no solution '{name}'");
                     return false;
+                }
                 solutionEntity = named.Value;
                 return true;
             }
@@ -652,22 +829,35 @@ namespace Content.Server.Qlippoth
                 solutionEntity = solution;
                 return true;
             }
+            TraceDetail($"{EntityName(target)} has no solution");
             return false;
         }
 
         public bool AddReagent(EntityUid target, string? solutionName, Solution toAdd)
         {
             if (solutionName == null && HasComp<Content.Shared.Body.Components.BloodstreamComponent>(target))
-                return Bloodstream.TryAddToBloodstream(target, toAdd);
+            {
+                var injected = Bloodstream.TryAddToBloodstream(target, toAdd);
+                TraceDetail(injected ? $"{toAdd.Volume}u {DescribeReagents(toAdd)} into bloodstream" : "bloodstream refused it");
+                return injected;
+            }
             if (!TryGetSolution(target, solutionName, out var solution))
                 return false;
-            return _solutions.TryAddSolution(solution, toAdd);
+            var added = _solutions.TryAddSolution(solution, toAdd);
+            TraceDetail(added ? $"+{toAdd.Volume}u {DescribeReagents(toAdd)}, now {solution.Comp.Solution.Volume}/{solution.Comp.Solution.MaxVolume}u" : $"no room ({solution.Comp.Solution.Volume}/{solution.Comp.Solution.MaxVolume}u)");
+            return added;
+        }
+
+        private static string DescribeReagents(Solution solution)
+        {
+            return string.Join("+", solution.Contents.Select(reagent => reagent.Reagent.Prototype));
         }
 
         public bool EmptySolution(EntityUid target, string? solutionName)
         {
             if (!TryGetSolution(target, solutionName, out var solution))
                 return false;
+            TraceDetail($"emptied {solution.Comp.Solution.Volume}u");
             _solutions.RemoveAllSolution(solution);
             return true;
         }
@@ -676,16 +866,25 @@ namespace Content.Server.Qlippoth
         {
             if (!TryGetSolution(target, solutionName, out var solution))
                 return false;
+            TraceDetail($"{solution.Comp.Solution.Volume}u {solution.Comp.Solution.Temperature:0}K → {temperature:0}K");
             _solutions.SetTemperature(solution, temperature);
             return true;
         }
 
         public bool SpillSolution(EntityUid target, string? solutionName)
         {
-            if (!TryGetSolution(target, solutionName, out var solution) || solution.Comp.Solution.Volume <= 0)
+            if (!TryGetSolution(target, solutionName, out var solution))
                 return false;
-            var spilled = _solutions.SplitSolution(solution, solution.Comp.Solution.Volume);
-            return Puddle.TrySpillAt(Transform(target).Coordinates, spilled, out _);
+            if (solution.Comp.Solution.Volume <= 0)
+            {
+                TraceDetail("solution is empty");
+                return false;
+            }
+            var volume = solution.Comp.Solution.Volume;
+            var spilled = _solutions.SplitSolution(solution, volume);
+            var ok = Puddle.TrySpillAt(Transform(target).Coordinates, spilled, out _);
+            TraceDetail(ok ? $"spilled {volume}u" : "could not spill here");
+            return ok;
         }
         #endregion
 
@@ -768,9 +967,12 @@ namespace Content.Server.Qlippoth
             if (!QlippothEntityManager.ComponentFactory.TryGetRegistration(componentName, out var registration))
             {
                 Sawmill.Warning($"RemoveComponents: unknown component '{componentName}'.");
+                TraceDetail($"unknown component {componentName}");
                 return false;
             }
-            return QlippothEntityManager.RemoveComponent(target, registration.Type);
+            var removed = QlippothEntityManager.RemoveComponent(target, registration.Type);
+            TraceDetail(removed ? $"removed {componentName} from {EntityName(target)}" : $"{EntityName(target)} has no {componentName}");
+            return removed;
         }
 
         public bool TransferMinds(EntityUid self, EntityUid target, QlippothMindTransfer mode)
@@ -862,6 +1064,7 @@ namespace Content.Server.Qlippoth
                 _initiation.Dispatch<OnSignalInitiation>(uid, eventArgs);
                 count++;
             }
+            TraceDetail($"'{signal}' → {count} listener(s)");
             return count;
         }
 
@@ -880,13 +1083,17 @@ namespace Content.Server.Qlippoth
             }
 
             if (candidates.Count == 0)
+            {
+                TraceDetail("no unbreached gate");
                 return 0;
+            }
             candidates.Sort((a, b) => a.Distance.CompareTo(b.Distance));
             if (nearestOnly)
                 candidates = candidates.Take(1).ToList();
 
             foreach (var (gate, _) in candidates)
                 _gates.TriggerBreach(gate);
+            TraceDetail($"breached {candidates.Count} gate(s)");
             return candidates.Count;
         }
 
@@ -956,12 +1163,15 @@ namespace Content.Server.Qlippoth
         /// <summary>Fire OnChainInitiation { key } on the Qlippoth now, forwarding the original event args. Returns how many actions fired.</summary>
         public int Chain(EntityUid uid, string key, object? eventArgs)
         {
-            return _initiation.Dispatch<OnChainInitiation>(uid, new QlippothChainEventArgs(key, eventArgs));
+            var fired = _initiation.Dispatch<OnChainInitiation>(uid, new QlippothChainEventArgs(key, eventArgs));
+            TraceDetail($"'{key}' → {fired} action(s)");
+            return fired;
         }
 
         public void ScheduleChain(EntityUid uid, string key, float delaySeconds, object? eventArgs, bool refresh)
         {
             var dueAt = Timing.CurTime + TimeSpan.FromSeconds(delaySeconds);
+            TraceDetail($"'{key}' in {delaySeconds:0.#} s");
             if (refresh)
             {
                 foreach (var pending in _pendingChains)
@@ -978,7 +1188,9 @@ namespace Content.Server.Qlippoth
 
         public int CancelChain(EntityUid uid, string key)
         {
-            return _pendingChains.RemoveAll(pending => pending.Uid == uid && pending.Key == key);
+            var cancelled = _pendingChains.RemoveAll(pending => pending.Uid == uid && pending.Key == key);
+            TraceDetail($"'{key}': {cancelled} pending cancelled");
+            return cancelled;
         }
 
         private void FireDueChains()
@@ -1081,19 +1293,37 @@ namespace Content.Server.Qlippoth
         /// <summary>Unbolt and open a door regardless of access. Returns false for non-doors and welded doors.</summary>
         public bool ForceOpenDoor(EntityUid doorUid, EntityUid? user = null)
         {
-            if (!TryComp<DoorComponent>(doorUid, out var door) || door.State == DoorState.Welded)
+            if (!TryComp<DoorComponent>(doorUid, out var door))
+            {
+                TraceDetail($"{EntityName(doorUid)} is not a door");
                 return false;
+            }
+            if (door.State == DoorState.Welded)
+            {
+                TraceDetail($"{EntityName(doorUid)} is welded");
+                return false;
+            }
 
             SetDoorBolts(doorUid, false);
             if (door.State is DoorState.Closed or DoorState.Denying)
+            {
                 Door.StartOpening(doorUid, door, user);
+                TraceDetail($"{EntityName(doorUid)} opening");
+            }
+            else
+                TraceDetail($"{EntityName(doorUid)} already {door.State}");
             return true;
         }
 
         public void SetDoorBolts(EntityUid doorUid, bool down)
         {
             if (TryComp<DoorBoltComponent>(doorUid, out var bolt))
+            {
                 Door.SetBoltsDown((doorUid, bolt), down);
+                TraceDetail($"{EntityName(doorUid)} bolts {(down ? "down" : "up")}");
+            }
+            else
+                TraceDetail($"{EntityName(doorUid)} has no bolts");
         }
 
         private void ExpireDoorHolds()
