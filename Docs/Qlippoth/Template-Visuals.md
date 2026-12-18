@@ -1,6 +1,6 @@
-For all types of Qlippoths: template sprites, icons and animations will be prepped during this branches lifetime. 
+For all types of Qlippoths: template sprites, icons and animations will be prepped during this branches lifetime.
 
-This project intends to make it so that it is easier to design and develop new Qlippoths by removing the necessity of visual assets. 
+This project intends to make it so that it is easier to design and develop new Qlippoths by removing the necessity of visual assets.
 
 This way, they can be added later by another developer or they can be crafted with the Qlippoths abilities in mind.
 
@@ -9,11 +9,19 @@ This way, they can be added later by another developer or they can be crafted wi
 ## List of assets that need to be created:
 
 ### Sprites
-Mob sprites: Humanoid and four-legged. 
-Huge sprite: a Wall
-Large sprite: an obelisk (more could be added here, interactable devices.)
-Area sprite: runic circle (new type, does not take space but requires it and can be seen on floor.)
-Hand-sized sprite: a book (giving it one closed one open state to test activating it)
+- Mob sprites: Humanoid, four-legged, flying.
+for humanoid, probably a painted human or something
+fox will be used for four-legged reference **
+
+- Huge sprite: a Wall : done, tested, recorded, pushed.
+
+- Large sprite: an obelisk (more could be added here, interactable devices.)
+
+obelisk done, tested, recorded, pushed.
+
+- Hand-sized sprite: a book (giving it one closed one open state to test activating it)
+
+tome of narsie. has inhand sprites but no open state sprite. that needs to be drawn only, sprite is fine.
 
 
 ### Icons

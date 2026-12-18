@@ -77,6 +77,8 @@
   - QlippothBase
   - BaseStructure
   components:
+    - type: Sprite
+      sprite: Qlippoth/_Templates/obelisk.rsi
     # Huge Specific
     - type: Physics
       bodyType: Static
@@ -90,6 +92,8 @@
   parent:
   - QlippothStructureBase
   components:
+    - type: Sprite
+      sprite: Qlippoth/_Templates/qWall.rsi
     - type: Fixtures
       fixtures:
         fix1:
