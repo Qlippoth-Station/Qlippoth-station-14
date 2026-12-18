@@ -10,13 +10,15 @@ This way, they can be added later by another developer or they can be crafted wi
 
 ### Sprites
 - Mob sprites: Humanoid, four-legged, flying.
+
+I had a sprite for the flying one I think, I need to find it
 for humanoid, probably a painted human or something
 fox will be used for four-legged reference **
 
-- Huge sprite: a Wall : done, tested, recorded, pushed.
+- Huge sprite:
+a Wall : done, tested, recorded, pushed.
 
 - Large sprite: an obelisk (more could be added here, interactable devices.)
-
 obelisk done, tested, recorded, pushed.
 
 - Hand-sized sprite: a book (giving it one closed one open state to test activating it)
