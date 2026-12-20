@@ -11,9 +11,7 @@ This way, they can be added later by another developer or they can be crafted wi
 ### Sprites
 - Mob sprites: Humanoid, four-legged, flying.
 
-I had a sprite for the flying one I think, I need to find it
-for humanoid, probably a painted human or something
-fox will be used for four-legged reference **
+added a wyrm-like creature with 3 frame animations and 4 directions. done, tested, recorded, pushed.
 
 - Huge sprite:
 a Wall : done, tested, recorded, pushed.
@@ -23,7 +21,7 @@ obelisk done, tested, recorded, pushed.
 
 - Hand-sized sprite: a book (giving it one closed one open state to test activating it)
 
-tome of narsie. has inhand sprites but no open state sprite. that needs to be drawn only, sprite is fine.
+tome of narsie. has inhand sprites but no open state sprite. that needs to be drawn only, sprite is fine. (opening animation is something I want so it can be used as reference in the future)
 
 
 ### Icons
