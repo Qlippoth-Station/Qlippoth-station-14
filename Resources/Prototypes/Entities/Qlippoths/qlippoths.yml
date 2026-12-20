@@ -35,24 +35,24 @@
       objectSize: Mob      # default value, will be changed for every Qlippoth
     - type: QlippothMovement  # not finished
       movementType: Animated
-    - type: QlippothActions
-      actions:
-        # Inherited by every Qlippoth that does not declare its own `actions:` list.
-        # These two exist so a bare base entity can be checked in-game: pull it (sound) and click it (popup).
-        - !type:QlippothAction
-          actionName: "template"
-          initiation: !type:OnPullInitiation
-          results:
-            - !type:TestSoundResult
-              volume: 5
-        - !type:QlippothAction
-          actionName: "templateClick"     # empty-hand click; proves the entity is interactable at all
-          initiation: !type:OnInteractHandInitiation
-          cooldown: 1
-          results:
-            - !type:DebugTraceResult
-            - !type:SayActorNameResult
-            - !type:TestSoundResult
+    # - type: QlippothActions
+    #   actions:
+    #     # Inherited by every Qlippoth that does not declare its own `actions:` list.
+    #     # These two exist so a bare base entity can be checked in-game: pull it (sound) and click it (popup).
+    #     - !type:QlippothAction
+    #       actionName: "template"
+    #       initiation: !type:OnPullInitiation
+    #       results:
+    #         - !type:TestSoundResult
+    #           volume: 5
+    #     - !type:QlippothAction
+    #       actionName: "templateClick"     # empty-hand click; proves the entity is interactable at all
+    #       initiation: !type:OnInteractHandInitiation
+    #       cooldown: 1
+    #       results:
+    #         - !type:DebugTraceResult
+    #         - !type:SayActorNameResult
+    #         - !type:TestSoundResult
 
 
 # Presence and Object Type Parents
@@ -66,6 +66,20 @@
   - MobDamageable # all mob qlippoths will be damageable and available to combat. if an invincible mob is required, it can be built as a new template: "qlippothAnimatedObjectBase"
   - MobCombat
   components:
+    - type: Sprite
+      drawdepth: Mobs
+      sprite: Qlippoth/_Templates/qMobAnimal.rsi
+      layers:
+        - map: ["enum.DamageStateVisualLayers.Base", "movement"]
+          state: qMobAnimal
+    - type: SpriteMovement
+      movementLayers:
+        movement:
+          state: qMobAnimal-moving
+      noMovementLayers:
+        movement:
+          state: qMobAnimal
+
     - type: Animateable
     # Qlippoth Specific
 
@@ -77,6 +91,8 @@
   - QlippothBase
   - BaseStructure
   components:
+    - type: Sprite
+      sprite: Qlippoth/_Templates/obelisk.rsi
     # Huge Specific
     - type: Physics
       bodyType: Static
@@ -90,6 +106,8 @@
   parent:
   - QlippothStructureBase
   components:
+    - type: Sprite
+      sprite: Qlippoth/_Templates/qWall.rsi
     - type: Fixtures
       fixtures:
         fix1:
