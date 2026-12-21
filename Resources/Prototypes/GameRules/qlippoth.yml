@@ -1,0 +1,12 @@
+- type: entity
+  parent: BaseGameRule
+  id: Qlippoth
+  components:
+  - type: GameRule
+    minPlayers: 1
+    cancelPresetOnTooFewPlayers: false
+  - type: QlippothGameRule
+    preparationTime: 10m
+    waveIntervalMin: 10m
+    waveIntervalMax: 15m
+    wavesPerPhase: 2

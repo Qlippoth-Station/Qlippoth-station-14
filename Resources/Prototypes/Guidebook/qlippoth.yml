@@ -1,0 +1,29 @@
+- type: guideEntry
+  id: Qlippoth
+  name: guide-entry-qlippoth
+  text: "/ServerInfo/Guidebook/Qlippoth/Qlippoth.xml"
+  children:
+  - QlippothWaves
+  - QlippothContainment
+  - QlippothResearch
+  - QlippothGear
+
+- type: guideEntry
+  id: QlippothWaves
+  name: guide-entry-qlippoth-waves
+  text: "/ServerInfo/Guidebook/Qlippoth/Waves.xml"
+
+- type: guideEntry
+  id: QlippothContainment
+  name: guide-entry-qlippoth-containment
+  text: "/ServerInfo/Guidebook/Qlippoth/Containment.xml"
+
+- type: guideEntry
+  id: QlippothResearch
+  name: guide-entry-qlippoth-research
+  text: "/ServerInfo/Guidebook/Qlippoth/Research.xml"
+
+- type: guideEntry
+  id: QlippothGear
+  name: guide-entry-qlippoth-gear
+  text: "/ServerInfo/Guidebook/Qlippoth/Gear.xml"

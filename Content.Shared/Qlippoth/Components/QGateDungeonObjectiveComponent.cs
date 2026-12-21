@@ -15,6 +15,18 @@ public sealed partial class QGateDungeonObjectiveComponent : Component
     [AutoNetworkedField]
     public bool Completed { get; set; }
 
+    [DataField("requiredInteractions"), AutoNetworkedField]
+    public int RequiredInteractions { get; set; } = 1;
+
+    [DataField("timeLimit"), AutoNetworkedField]
+    public TimeSpan TimeLimit { get; set; }
+
+    [AutoNetworkedField]
+    public TimeSpan StartedAt { get; set; }
+
+    [AutoNetworkedField]
+    public int InteractionsCompleted { get; set; }
+
     [DataField("actions")]
     public List<QGateObjectiveAction> Actions { get; set; } = new();
 }

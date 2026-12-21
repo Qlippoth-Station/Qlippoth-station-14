@@ -96,6 +96,17 @@
   - BasicRoundstartVariation
 
 - type: gamePreset
+  id: Qlippoth
+  alias:
+  - qlippoth
+  name: qlippoth-title
+  description: qlippoth-description
+  showInVote: true
+  rules:
+  - Qlippoth
+  - BasicRoundstartVariation
+
+- type: gamePreset
   id: Dynamic
   alias:
   - dynamic

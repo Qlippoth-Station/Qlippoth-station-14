@@ -6,9 +6,19 @@ using Content.Server.Cargo.Systems;
 using Content.Server.Station.Systems;
 using Content.Shared.Cargo.Components;
 using Content.Shared.Cargo.Prototypes;
+using Content.Server.Qlippoth.Components;
 using System.Linq;
 
 namespace Content.Server.Qlippoth.Systems;
+
+public enum QlippothMarketPurchaseResult : byte
+{
+    Success,
+    OutOfStock,
+    ChamberUnavailable,
+    InsufficientFunds,
+    CapsuleDeploymentFailed
+}
 
 /// <summary>
 /// Secured Qlippoths (cleared rifts) go on sale here. Price comes from the Qlippoth prototype (QlippothComponent.MarketPrice);
@@ -16,6 +26,7 @@ namespace Content.Server.Qlippoth.Systems;
 /// </summary>
 public sealed partial class QlippothMarketSystem : EntitySystem
 {
+    private const int BaseContainmentReward = 500;
     private readonly List<EntProtoId> _availableMarketQlippoths = new();
     private readonly Dictionary<EntProtoId, QGatePhase> _marketPhases = new();
     [Dependency] private IPrototypeManager _prototypes = default!;
@@ -23,11 +34,26 @@ public sealed partial class QlippothMarketSystem : EntitySystem
     [Dependency] private StationSystem _stations = default!;
     [Dependency] private QlippothSystem _qlippoths = default!;
     [Dependency] private QGateSystem _gates = default!;
+    [Dependency] private ContainmentDimensionSystem _containment = default!;
 
-    public void AddSecuredQlippothToMarket(EntProtoId protoId, QGatePhase phase)
+    public void AddSecuredQlippothToMarket(EntProtoId protoId, QGatePhase phase, EntityUid? rewardSource = null)
     {
+        if (_availableMarketQlippoths.Contains(protoId))
+            return;
+
         _availableMarketQlippoths.Add(protoId);
         _marketPhases[protoId] = phase;
+        var ruleQuery = EntityQueryEnumerator<QlippothGameRuleComponent>();
+        if (ruleQuery.MoveNext(out _, out var rule))
+            rule.TotalSecuredQlippoths++;
+
+        if (rewardSource is not { } source || _stations.GetOwningStation(source) is not { } station ||
+            !TryComp<StationBankAccountComponent>(station, out var bank))
+            return;
+
+        var reward = BaseContainmentReward + (int) phase * 250;
+        _cargo.UpdateBankAccount((station, bank), reward,
+            new Dictionary<ProtoId<CargoAccountPrototype>, double> { { "Cargo", 1 } });
     }
 
     public IReadOnlyList<EntProtoId> GetAvailableQlippoths()
@@ -35,29 +61,40 @@ public sealed partial class QlippothMarketSystem : EntitySystem
         return _availableMarketQlippoths;
     }
 
-    public bool PurchaseQlippoth(EntProtoId protoId, EntityUid cargoSpawnLocation, string targetChamberId)
+    public QlippothMarketPurchaseResult PurchaseQlippoth(
+        EntProtoId protoId, EntityUid cargoSpawnLocation, string targetChamberId)
     {
         if (!_availableMarketQlippoths.Contains(protoId))
-            return false;
+            return QlippothMarketPurchaseResult.OutOfStock;
+
+        if (!_containment.IsChamberAvailable(targetChamberId))
+            return QlippothMarketPurchaseResult.ChamberUnavailable;
 
         var price = GetPrice(protoId);
         var station = _stations.GetOwningStation(cargoSpawnLocation);
-        if (station == null || !TryWithdraw(station.Value, price))
-            return false;
+        if (station == null || price < 0)
+            return QlippothMarketPurchaseResult.InsufficientFunds;
+
+        var capsuleUid = Spawn("CapsuleQlippothTransport", Transform(cargoSpawnLocation).Coordinates.Offset(new Vector2(0f, -1f)));
+        if (!TryComp<QlippothCapsuleComponent>(capsuleUid, out var capsule))
+        {
+            QueueDel(capsuleUid);
+            return QlippothMarketPurchaseResult.CapsuleDeploymentFailed;
+        }
+
+        capsule.ContainedQlippothProto = protoId;
+        capsule.TargetChamberId = targetChamberId;
+        capsule.FallbackLocation = cargoSpawnLocation;
+        Dirty(capsuleUid, capsule);
+        if (!TryWithdraw(station.Value, price))
+        {
+            QueueDel(capsuleUid);
+            return QlippothMarketPurchaseResult.InsufficientFunds;
+        }
 
         _availableMarketQlippoths.Remove(protoId);
         _marketPhases.Remove(protoId);
-
-        // Spawn transport capsule at Cargo
-        var capsuleUid = Spawn("CapsuleQlippothTransport", Transform(cargoSpawnLocation).Coordinates.Offset(new Vector2(0f, -1f)));
-        if (TryComp<QlippothCapsuleComponent>(capsuleUid, out var capsule))
-        {
-            capsule.ContainedQlippothProto = protoId;
-            capsule.TargetChamberId = targetChamberId;
-            Dirty(capsuleUid, capsule);
-        }
-
-        return true;
+        return QlippothMarketPurchaseResult.Success;
     }
 
     public IReadOnlyList<QlippothMarketEntry> GetMarketEntries()
@@ -81,10 +118,10 @@ public sealed partial class QlippothMarketSystem : EntitySystem
         return true;
     }
 
-    public bool PurchaseFirstAvailable(EntityUid spawnLocation, string targetChamberId)
+    public QlippothMarketPurchaseResult PurchaseFirstAvailable(EntityUid spawnLocation, string targetChamberId)
     {
         if (_availableMarketQlippoths.Count == 0)
-            return false;
+            return QlippothMarketPurchaseResult.OutOfStock;
 
         return PurchaseQlippoth(_availableMarketQlippoths[0], spawnLocation, targetChamberId);
     }

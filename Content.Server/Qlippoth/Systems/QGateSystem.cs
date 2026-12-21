@@ -4,20 +4,23 @@ using Content.Server.Atmos.EntitySystems;
 using Content.Server.Chat.Systems;
 using Content.Server.Popups;
 using Content.Shared.Atmos;
-using Content.Shared.CCVar;
 using Content.Shared.Gravity;
 using Content.Shared.DoAfter;
 using Content.Shared.Eye;
 using Content.Shared.Interaction;
+using Content.Shared.Mobs.Components;
+using Content.Shared.Mobs.Systems;
+using Content.Shared.Movement.Pulling.Components;
 using Content.Shared.Maps;
 using Content.Shared.Qlippoth;
 using Content.Shared.Qlippoth.Components;
+using Content.Server.Qlippoth.Components;
 using Robust.Server.GameObjects;
 using Robust.Shared.Audio;
 using Robust.Shared.Audio.Systems;
-using Robust.Shared.Configuration;
 using Robust.Shared.Map;
 using Robust.Shared.Map.Components;
+using Robust.Shared.Physics.Components;
 using Robust.Shared.Player;
 using Robust.Shared.Prototypes;
 using Robust.Shared.Random;
@@ -47,17 +50,17 @@ public sealed partial class QGateSystem : EntitySystem
     [Dependency] private SharedMapSystem _maps = default!;
     [Dependency] private ITileDefinitionManager _tileDefinitions = default!;
     [Dependency] private VisibilitySystem _visibility = default!;
-    [Dependency] private IConfigurationManager _cfg = default!;
     [Dependency] private SharedDoAfterSystem _doAfter = default!;
     [Dependency] private PopupSystem _popup = default!;
     [Dependency] private SharedAudioSystem _audio = default!;
     [Dependency] private QlippothActionInitiationSystem _initiation = default!;
+    [Dependency] private QlippothResearchConsoleSystem _research = default!;
     [Dependency] private AtmosphereSystem _atmosphere = default!;
+    [Dependency] private MobStateSystem _mobState = default!;
 
     private readonly Dictionary<EntityUid, RiftDungeon> _dungeonsByGate = new();
     private readonly Dictionary<EntityUid, EntityUid> _returnPortalsByGate = new();
     private readonly Dictionary<EntityUid, List<EntityUid>> _breachEffectsByGate = new();
-    private TimeSpan _nextAutomaticSpawn;
 
     /// <summary>A live rift dimension. Qlippoth is null if no prototype fit the gate phase.</summary>
     public readonly record struct RiftDungeon(MapId MapId, MapCoordinates Entry, EntityUid? Qlippoth);
@@ -73,7 +76,6 @@ public sealed partial class QGateSystem : EntitySystem
         SubscribeLocalEvent<QlippothBreachSealDeviceComponent, SealQlippothGateDoAfterEvent>(OnBreachSealCompleted);
         SubscribeLocalEvent<QGateDungeonObjectiveComponent, InteractHandEvent>(OnObjectiveInteractHand);
         SubscribeLocalEvent<QGateDungeonObjectiveComponent, ActivateInWorldEvent>(OnObjectiveActivateInWorld);
-        _nextAutomaticSpawn = _timing.CurTime + TimeSpan.FromSeconds(_cfg.GetCVar(CCVars.QlippothGateSpawnInterval));
     }
 
     private void OnMapInit(EntityUid uid, QGateComponent component, MapInitEvent args)
@@ -95,12 +97,6 @@ public sealed partial class QGateSystem : EntitySystem
     public override void Update(float frameTime)
     {
         base.Update(frameTime);
-
-        if (_timing.CurTime >= _nextAutomaticSpawn)
-        {
-            TrySpawnAutomaticGate();
-            _nextAutomaticSpawn = _timing.CurTime + TimeSpan.FromSeconds(_cfg.GetCVar(CCVars.QlippothGateSpawnInterval));
-        }
 
         var query = EntityQueryEnumerator<QGateComponent, TransformComponent>();
         var curTime = _timing.CurTime;
@@ -161,11 +157,12 @@ public sealed partial class QGateSystem : EntitySystem
                 CloseRift(uid, qgate);
         }
 
+        UpdateObjectiveTimeouts(curTime);
         UpdateRadarConsoles(curTime);
     }
 
     #region gate spawning
-    private void TrySpawnAutomaticGate()
+    public bool TrySpawnGate(QGatePhase phase)
     {
         var activeGates = 0;
         var gateQuery = EntityQueryEnumerator<QGateComponent>();
@@ -175,68 +172,136 @@ public sealed partial class QGateSystem : EntitySystem
                 activeGates++;
         }
 
-        if (activeGates >= Math.Max(1, _cfg.GetCVar(CCVars.QlippothMaxActiveGates)))
-            return;
+        if (activeGates >= 1)
+            return false;
 
-        var stationCandidates = new List<MapCoordinates>();
+        // Collect player positions on all grids to prevent spawning directly on players' feet
+        var playerPositionsByGrid = new Dictionary<EntityUid, List<Vector2>>();
         var actors = EntityQueryEnumerator<ActorComponent, TransformComponent>();
-        while (actors.MoveNext(out _, out _, out var xform))
+        while (actors.MoveNext(out _, out _, out var actorXform))
         {
-            if (xform.MapID == MapId.Nullspace || _containmentDim.IsContainmentDimension(xform.MapID))
-                continue;
-
-            stationCandidates.Add(_transform.GetMapCoordinates(xform.Owner));
+            if (actorXform.GridUid is { } gUid && actorXform.MapID != MapId.Nullspace &&
+                !_containmentDim.IsContainmentDimension(actorXform.MapID))
+            {
+                if (!playerPositionsByGrid.TryGetValue(gUid, out var list))
+                    playerPositionsByGrid[gUid] = list = new List<Vector2>();
+                list.Add(actorXform.Coordinates.Position);
+            }
         }
 
-        var deepSpaceCandidates = new List<MapCoordinates>();
-        foreach (var mapId in _mapManager.GetAllMapIds())
+        // Collect valid station / space grids outside the containment dimension
+        var candidateGrids = new List<Entity<MapGridComponent>>();
+        var gridQuery = EntityQueryEnumerator<MapGridComponent, TransformComponent>();
+        while (gridQuery.MoveNext(out var gridUid, out var gridComp, out var gridXform))
         {
-            if (_containmentDim.IsContainmentDimension(mapId))
+            if (gridXform.MapID == MapId.Nullspace || _containmentDim.IsContainmentDimension(gridXform.MapID))
                 continue;
 
-            foreach (var grid in _mapManager.GetAllGrids(mapId))
-                deepSpaceCandidates.Add(_transform.GetMapCoordinates(grid.Owner));
+            candidateGrids.Add((gridUid, gridComp));
         }
 
-        if (stationCandidates.Count == 0 && deepSpaceCandidates.Count == 0)
-            return;
+        if (candidateGrids.Count == 0)
+            return false;
 
-        var phase = RollAutomaticPhase();
-        var preferStation = stationCandidates.Count > 0 && _random.Prob(0.75f);
-        var candidates = preferStation || deepSpaceCandidates.Count == 0
-            ? stationCandidates
-            : deepSpaceCandidates;
-        var gate = Spawn(GetGatePrototype(phase), _random.Pick(candidates));
+        // Prefer grids that have active players / activity, but fall back to any available grid
+        var populatedGrids = candidateGrids.Where(g => playerPositionsByGrid.ContainsKey(g.Owner)).ToList();
+        var preferredPool = populatedGrids.Count > 0 && _random.Prob(0.85f) ? populatedGrids : candidateGrids;
+        _random.Shuffle(preferredPool);
+
+        EntityCoordinates? spawnCoords = null;
+        var chosenGridUid = EntityUid.Invalid;
+
+        foreach (var (gridUid, gridComp) in preferredPool)
+        {
+            playerPositionsByGrid.TryGetValue(gridUid, out var playerPositions);
+            spawnCoords = FindOpenTileOnGrid(gridUid, gridComp, playerPositions);
+            if (spawnCoords != null)
+            {
+                chosenGridUid = gridUid;
+                break;
+            }
+        }
+
+        if (spawnCoords == null)
+            return false;
+
+        var gate = Spawn(GetGatePrototype(phase), spawnCoords.Value);
+        _transform.SetLocalRotation(gate, Angle.Zero);
+
         if (TryComp<QGateComponent>(gate, out var qgate))
         {
-            qgate.LocationName = preferStation ? "Station Grid" : "Deep Space Sector";
+            var isStation = playerPositionsByGrid.ContainsKey(chosenGridUid);
+            qgate.LocationName = isStation ? "Station Sector" : "Deep Space Grid";
             Dirty(gate, qgate);
         }
+
+        return true;
     }
 
-    private QGatePhase RollAutomaticPhase()
+    private EntityCoordinates? FindOpenTileOnGrid(EntityUid gridUid, MapGridComponent grid, List<Vector2>? playerPositions)
     {
-        var weights = new[]
-        {
-            Math.Max(0, _cfg.GetCVar(CCVars.QlippothPhase1Weight)),
-            Math.Max(0, _cfg.GetCVar(CCVars.QlippothPhase2Weight)),
-            Math.Max(0, _cfg.GetCVar(CCVars.QlippothPhase3Weight)),
-            Math.Max(0, _cfg.GetCVar(CCVars.QlippothPhase4Weight)),
-            Math.Max(0, _cfg.GetCVar(CCVars.QlippothPhase5Weight))
-        };
-        var total = weights.Sum();
-        if (total <= 0)
-            return QGatePhase.Phase1Rift;
+        var tiles = _maps.GetAllTiles(gridUid, grid).Where(t => !t.Tile.IsEmpty).ToList();
+        if (tiles.Count == 0)
+            return null;
 
-        var roll = _random.Next(1, total + 1);
-        for (var index = 0; index < weights.Length; index++)
+        const float minPlayerDist = 6f; // Never spawn on top of or immediately next to players
+        _random.Shuffle(tiles);
+
+        foreach (var tile in tiles.Take(100))
         {
-            roll -= weights[index];
-            if (roll <= 0)
-                return (QGatePhase) (index + 1);
+            var centerCoords = _maps.GridTileToLocal(gridUid, grid, tile.GridIndices).Offset(new Vector2(0.5f, 0.5f));
+
+            // Don't spawn inside solid walls or blocking machinery
+            var blocked = false;
+            var anchored = _maps.GetAnchoredEntitiesEnumerator(gridUid, grid, tile.GridIndices);
+            while (anchored.MoveNext(out var ancUid))
+            {
+                if (TryComp<PhysicsComponent>(ancUid, out var phys) && phys.CanCollide && phys.Hard)
+                {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (blocked)
+                continue;
+
+            // Ensure safe distance from players
+            if (playerPositions is { Count: > 0 })
+            {
+                var tooClose = false;
+                foreach (var pos in playerPositions)
+                {
+                    if (Vector2.Distance(centerCoords.Position, pos) < minPlayerDist)
+                    {
+                        tooClose = true;
+                        break;
+                    }
+                }
+                if (tooClose)
+                    continue;
+            }
+
+            return centerCoords;
         }
 
-        return QGatePhase.Phase1Rift;
+        // Fallback: pick any non-blocked tile on the grid
+        foreach (var tile in tiles.Take(50))
+        {
+            var anchored = _maps.GetAnchoredEntitiesEnumerator(gridUid, grid, tile.GridIndices);
+            var blocked = false;
+            while (anchored.MoveNext(out var ancUid))
+            {
+                if (TryComp<PhysicsComponent>(ancUid, out var phys) && phys.CanCollide && phys.Hard)
+                {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (!blocked)
+                return _maps.GridTileToLocal(gridUid, grid, tile.GridIndices).Offset(new Vector2(0.5f, 0.5f));
+        }
+
+        return null;
     }
 
     private void HideGate(EntityUid uid)
@@ -287,7 +352,7 @@ public sealed partial class QGateSystem : EntitySystem
         var gateQuery = EntityQueryEnumerator<QGateComponent>();
         while (gateQuery.MoveNext(out _, out var gate))
         {
-            if (!gate.IsBreached && !gate.IsCleared)
+            if (!gate.IsBreached)
                 gates.Add(gate);
         }
 
@@ -307,9 +372,12 @@ public sealed partial class QGateSystem : EntitySystem
             }
 
             var gate = gates[0];
-            var eta = gate.RiftOpened
-                ? 0
-                : Math.Max(0, (int)(gate.SpawnedAt + gate.ArrivalEta - curTime).TotalSeconds);
+            var deadline = gate.IsCleared
+                ? gate.PortalCloseAt
+                : gate.RiftOpened
+                    ? gate.RiftOpenedAt + gate.Duration
+                    : gate.SpawnedAt + gate.ArrivalEta;
+            var eta = Math.Max(0, (int)Math.Ceiling((deadline - curTime).TotalSeconds));
 
             if (radar.LastTrackedProbability == 0.75f &&
                 radar.PredictedPhase == gate.Phase &&
@@ -327,18 +395,26 @@ public sealed partial class QGateSystem : EntitySystem
     {
         var lines = new List<string>();
         var query = EntityQueryEnumerator<QGateComponent, TransformComponent>();
-        while (query.MoveNext(out _, out var gate, out var xform))
+        while (query.MoveNext(out var uid, out var gate, out _))
         {
-            if (gate.IsBreached || gate.IsCleared)
-                continue;
-
-            var eta = gate.RiftOpened
-                ? "OPEN"
-                : $"{Math.Max(0, (int)(gate.SpawnedAt + gate.ArrivalEta - curTime).TotalSeconds)}s";
-            lines.Add($"- {gate.LocationName} | {GetPhaseName(gate.Phase)} | ETA: {eta} | {xform.Coordinates.Position.X:0.0}, {xform.Coordinates.Position.Y:0.0}");
+            var coordinates = _transform.GetMapCoordinates(uid);
+            var status = gate.IsBreached
+                ? "BREACHED"
+                : gate.IsCleared
+                    ? $"EVACUATION: {FormatCountdown(gate.PortalCloseAt - curTime)}"
+                    : gate.RiftOpened
+                        ? $"RIFT OPEN | BREACH IN: {FormatCountdown(gate.RiftOpenedAt + gate.Duration - curTime)}"
+                        : $"ARRIVAL IN: {FormatCountdown(gate.SpawnedAt + gate.ArrivalEta - curTime)}";
+            lines.Add($"- {gate.LocationName} | {GetPhaseName(gate.Phase)} | {status} | Map {coordinates.MapId}: {coordinates.Position.X:0.0}, {coordinates.Position.Y:0.0}");
         }
 
         return lines.Count == 0 ? "No active Q-Gates detected." : string.Join("\n", lines);
+    }
+
+    private static string FormatCountdown(TimeSpan remaining)
+    {
+        var totalSeconds = Math.Max(0, (int)Math.Ceiling(remaining.TotalSeconds));
+        return $"{totalSeconds / 60:00}:{totalSeconds % 60:00}";
     }
     #endregion
 
@@ -442,13 +518,54 @@ public sealed partial class QGateSystem : EntitySystem
             _mapManager.DeleteMap(dungeon.MapId);
     }
 
-    private void EvacuateDungeon(MapId dungeonMap, MapCoordinates exit)
+    private void EvacuateDungeon(MapId dungeonMap, MapCoordinates entry, MapCoordinates exit, EntityUid? excluded = null)
     {
-        var players = EntityQueryEnumerator<ActorComponent, TransformComponent>();
-        while (players.MoveNext(out var player, out _, out var xform))
+        var evacuees = new HashSet<EntityUid>();
+        var pending = new Queue<EntityUid>();
+
+        var actors = EntityQueryEnumerator<ActorComponent, TransformComponent>();
+        while (actors.MoveNext(out var actor, out _, out var actorXform))
         {
-            if (xform.MapID == dungeonMap)
-                _transform.SetMapCoordinates(player, exit);
+            if (actorXform.MapID == dungeonMap && actor != excluded)
+                AddEvacuee(actor);
+        }
+
+        var corpses = EntityQueryEnumerator<MobStateComponent, TransformComponent>();
+        while (corpses.MoveNext(out var corpse, out var mobState, out var corpseXform))
+        {
+            if (corpseXform.MapID == dungeonMap && corpse != excluded && _mobState.IsDead(corpse, mobState))
+                AddEvacuee(corpse);
+        }
+
+        while (pending.TryDequeue(out var evacuee))
+        {
+            if (TryComp<PullerComponent>(evacuee, out var puller) && puller.Pulling is { } pulled)
+                AddRelatedEvacuee(pulled);
+
+            if (TryComp<PullableComponent>(evacuee, out var pullable) && pullable.Puller is { } pullingEntity)
+                AddRelatedEvacuee(pullingEntity);
+        }
+
+        foreach (var evacuee in evacuees)
+        {
+            var coordinates = _transform.GetMapCoordinates(evacuee);
+            var offset = coordinates.Position - entry.Position;
+            _transform.SetMapCoordinates(evacuee, new MapCoordinates(exit.Position + offset, exit.MapId));
+        }
+
+        void AddEvacuee(EntityUid entity)
+        {
+            if (evacuees.Add(entity))
+                pending.Enqueue(entity);
+        }
+
+        void AddRelatedEvacuee(EntityUid entity)
+        {
+            if (entity == excluded || !TryComp<TransformComponent>(entity, out var entityXform) ||
+                entityXform.MapID != dungeonMap)
+                return;
+
+            AddEvacuee(entity);
         }
     }
 
@@ -498,6 +615,20 @@ public sealed partial class QGateSystem : EntitySystem
 
     private void ExecuteObjectiveActions(EntityUid uid, QGateDungeonObjectiveComponent objective, EntityUid user)
     {
+        if (objective.TimeLimit > TimeSpan.Zero && objective.StartedAt == TimeSpan.Zero)
+        {
+            objective.StartedAt = _timing.CurTime;
+            Dirty(uid, objective);
+        }
+
+        EntityUid? riftQlippoth = null;
+        if (_dungeonsByGate.TryGetValue(objective.Gate, out var dungeon) && dungeon.Qlippoth is { } q && Exists(q))
+        {
+            riftQlippoth = q;
+            _initiation.Dispatch<OnGateObjectiveInteractedInitiation>(q,
+                new QlippothGateObjectiveEventArgs(uid, objective.Gate, user, objective.ObjectiveType));
+        }
+
         foreach (var action in objective.Actions)
         {
             if (action.Initiation is not QGateObjectiveInteractInitiation)
@@ -518,6 +649,10 @@ public sealed partial class QGateSystem : EntitySystem
                         for (var i = 0; i < spawn.Count; i++)
                             Spawn(spawn.Prototype, coordinates);
                         break;
+                    case SignalQlippothObjectiveResult signal:
+                        if (riftQlippoth != null)
+                            _initiation.Dispatch<OnSignalInitiation>(riftQlippoth.Value, new QlippothSignalEventArgs(uid, signal.Signal));
+                        break;
                 }
             }
         }
@@ -528,9 +663,50 @@ public sealed partial class QGateSystem : EntitySystem
         if (!TryComp<QGateDungeonObjectiveComponent>(uid, out var objective) || objective.Completed)
             return;
 
+        objective.InteractionsCompleted++;
+        if (objective.InteractionsCompleted < Math.Max(1, objective.RequiredInteractions))
+        {
+            Dirty(uid, objective);
+            _popup.PopupEntity(Loc.GetString("qgate-objective-progress",
+                ("current", objective.InteractionsCompleted),
+                ("required", Math.Max(1, objective.RequiredInteractions))), uid, user);
+            return;
+        }
+
         objective.Completed = true;
+        objective.StartedAt = TimeSpan.Zero;
         Dirty(uid, objective);
+
+        if (_dungeonsByGate.TryGetValue(objective.Gate, out var dungeon) && dungeon.Qlippoth is { } qlippoth && Exists(qlippoth))
+        {
+            _research.RecordGateObjectiveEvidence(
+                qlippoth, uid, objective.Gate, objective.ObjectiveType, _timing.CurTime);
+            _initiation.Dispatch<OnGateObjectiveCompletedInitiation>(qlippoth,
+                new QlippothGateObjectiveEventArgs(uid, objective.Gate, user, objective.ObjectiveType));
+        }
+
         ReportObjectiveCompleted(objective.Gate);
+    }
+
+    private void UpdateObjectiveTimeouts(TimeSpan curTime)
+    {
+        var objectives = EntityQueryEnumerator<QGateDungeonObjectiveComponent>();
+        while (objectives.MoveNext(out var objectiveUid, out var objective))
+        {
+            if (objective.Completed || objective.TimeLimit <= TimeSpan.Zero ||
+                objective.StartedAt == TimeSpan.Zero || curTime < objective.StartedAt + objective.TimeLimit ||
+                !TryComp<QGateComponent>(objective.Gate, out var gate) || gate.IsBreached || gate.IsCleared)
+                continue;
+
+            objective.InteractionsCompleted = 0;
+            objective.StartedAt = TimeSpan.Zero;
+            Dirty(objectiveUid, objective);
+            _chatSystem.DispatchGlobalAnnouncement(
+                Loc.GetString("qgate-objective-timeout", ("location", gate.LocationName)),
+                "CentCom Dimensional Monitoring",
+                playSound: true,
+                colorOverride: Color.FromHex("#DAA520"));
+        }
     }
 
     public void ReportObjectiveCompleted(EntityUid gateUid)
@@ -603,7 +779,7 @@ public sealed partial class QGateSystem : EntitySystem
 
         if (_dungeonsByGate.Remove(target, out var dungeon))
         {
-            EvacuateDungeon(dungeon.MapId, _transform.GetMapCoordinates(target));
+            EvacuateDungeon(dungeon.MapId, dungeon.Entry, _transform.GetMapCoordinates(target), dungeon.Qlippoth);
             DestroyRiftDungeon(dungeon);
         }
 
@@ -630,9 +806,10 @@ public sealed partial class QGateSystem : EntitySystem
             return;
 
         qgate.IsBreached = true;
+        ResetInterruptedObjectives(uid);
         if (_dungeonsByGate.Remove(uid, out var dungeon))
         {
-            EvacuateDungeon(dungeon.MapId, _transform.GetMapCoordinates(uid));
+            EvacuateDungeon(dungeon.MapId, dungeon.Entry, _transform.GetMapCoordinates(uid), dungeon.Qlippoth);
             DestroyRiftDungeon(dungeon);
         }
 
@@ -652,6 +829,20 @@ public sealed partial class QGateSystem : EntitySystem
         Dirty(uid, qgate);
         var breachMsg = Loc.GetString("qgate-announcement-breach", ("location", qgate.LocationName));
         _chatSystem.DispatchGlobalAnnouncement(breachMsg, "CentCom Emergency Alert", playSound: true, colorOverride: Color.FromHex("#DC143C"));
+    }
+
+    private void ResetInterruptedObjectives(EntityUid gateUid)
+    {
+        var objectives = EntityQueryEnumerator<QGateDungeonObjectiveComponent>();
+        while (objectives.MoveNext(out var objectiveUid, out var objective))
+        {
+            if (objective.Gate != gateUid || objective.Completed || objective.InteractionsCompleted <= 0)
+                continue;
+
+            objective.InteractionsCompleted = 0;
+            Dirty(objectiveUid, objective);
+
+        }
     }
 
     /// <summary>All objectives done: open the way back, then CloseRift() sells the Qlippoth to the market.</summary>
@@ -683,7 +874,7 @@ public sealed partial class QGateSystem : EntitySystem
     {
         if (_dungeonsByGate.Remove(uid, out var dungeon))
         {
-            EvacuateDungeon(dungeon.MapId, _transform.GetMapCoordinates(uid));
+            EvacuateDungeon(dungeon.MapId, dungeon.Entry, _transform.GetMapCoordinates(uid), dungeon.Qlippoth);
             DestroyRiftDungeon(dungeon);
         }
 
@@ -692,7 +883,7 @@ public sealed partial class QGateSystem : EntitySystem
 
         qgate.PortalClosing = false;
         if (qgate.QlippothPrototype is { } prototype)
-            _market.AddSecuredQlippothToMarket(prototype, qgate.Phase);
+            _market.AddSecuredQlippothToMarket(prototype, qgate.Phase, uid);
         QueueDel(uid);
     }
     #endregion
